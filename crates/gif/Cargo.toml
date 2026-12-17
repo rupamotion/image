@@ -1,0 +1,13 @@
+[package]
+name = "rupamotion-image-gif"
+description = "GIF encoder and decoder for Rupamotion Image."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["image", "compression", "codec"]
+categories = ["multimedia::images"]
+
+[lints]
+workspace = true

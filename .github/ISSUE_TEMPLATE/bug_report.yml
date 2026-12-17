@@ -1,0 +1,43 @@
+name: Bug report
+description: Something crashed, produced a wrong image, or behaved unexpectedly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If the bug could be a security issue (for example a crash on a crafted image), please follow SECURITY.md instead of filing it here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - CLI (npx / rupa-image)
+        - JavaScript package (@rupamotion/image)
+        - Web app
+        - Rust crate
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: rupa-image --version
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: e.g. Windows 11 x64, macOS 15 arm64, Chrome 140
+  - type: textarea
+    id: image
+    attributes:
+      label: Sample image
+      description: Attach the image if you can share it. A small file that reproduces the problem helps most.

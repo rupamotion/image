@@ -1,0 +1,21 @@
+{
+  "name": "rupamotion-image-monorepo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "cargo xtask wasm",
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter web build",
+    "test": "pnpm --recursive test",
+    "lint": "oxlint --deny-warnings && oxfmt --check",
+    "format": "oxfmt"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@12.6.0"
+}

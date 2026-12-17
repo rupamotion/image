@@ -1,0 +1,28 @@
+[package]
+name = "rupamotion-image-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rupamotion-image = { path = "../crates/image" }
+rupamotion-image-core = { path = "../crates/core" }
+
+# One target per parser. Every decoder gets a target here when it lands.
+[[bin]]
+name = "detect_format"
+path = "fuzz_targets/detect_format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "limits"
+path = "fuzz_targets/limits.rs"
+test = false
+doc = false
+bench = false

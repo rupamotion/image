@@ -1,0 +1,44 @@
+# cargo-deny: https://embarkstudios.github.io/cargo-deny/
+# Runs in CI. Keeps dependencies secure, permissively licensed and offline.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Licenses we accept ahead of time, before a dependency uses them.
+unused-allowed-license = "allow"
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# The privacy promise: no code path may reach the network.
+deny = [
+  { crate = "reqwest", reason = "no network access: images never leave the device" },
+  { crate = "hyper", reason = "no network access: images never leave the device" },
+  { crate = "ureq", reason = "no network access: images never leave the device" },
+  { crate = "curl", reason = "no network access: images never leave the device" },
+  { crate = "isahc", reason = "no network access: images never leave the device" },
+  { crate = "attohttpc", reason = "no network access: images never leave the device" },
+  { crate = "surf", reason = "no network access: images never leave the device" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

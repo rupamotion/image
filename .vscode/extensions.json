@@ -1,0 +1,8 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "oxc.oxc-vscode",
+    "svelte.svelte-vscode",
+    "editorconfig.editorconfig"
+  ]
+}

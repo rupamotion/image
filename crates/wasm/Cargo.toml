@@ -1,0 +1,20 @@
+[package]
+name = "rupamotion-image-wasm"
+description = "WebAssembly bindings for Rupamotion Image. Shipped inside the @rupamotion/image npm package."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Built by `cargo xtask wasm` and published to npm, not crates.io.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rupamotion-image.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

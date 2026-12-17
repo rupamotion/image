@@ -1,0 +1,30 @@
+[package]
+name = "rupamotion-image"
+description = "Tiny, fast, private image compression and conversion. Runs natively and in WebAssembly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["image", "compression", "converter", "wasm", "webp"]
+categories = ["multimedia::images", "compression", "wasm"]
+
+[features]
+default = ["png", "jpeg", "webp", "gif", "basic"]
+png = ["dep:rupamotion-image-png"]
+jpeg = ["dep:rupamotion-image-jpeg"]
+webp = ["dep:rupamotion-image-webp"]
+gif = ["dep:rupamotion-image-gif"]
+basic = ["dep:rupamotion-image-basic"]
+
+[dependencies]
+rupamotion-image-core.workspace = true
+rupamotion-image-png = { workspace = true, optional = true }
+rupamotion-image-jpeg = { workspace = true, optional = true }
+rupamotion-image-webp = { workspace = true, optional = true }
+rupamotion-image-gif = { workspace = true, optional = true }
+rupamotion-image-basic = { workspace = true, optional = true }
+
+[lints]
+workspace = true

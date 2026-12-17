@@ -1,0 +1,22 @@
+* text=auto eol=lf
+
+# Test images and binaries must never be touched by line-ending conversion.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.bmp binary
+*.qoi binary
+*.ico binary
+*.tga binary
+*.tif binary
+*.tiff binary
+*.avif binary
+*.heic binary
+*.jxl binary
+*.pbm binary
+*.pgm binary
+*.ppm binary
+*.pam binary
+*.wasm binary

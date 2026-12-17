@@ -1,0 +1,52 @@
+{
+  "name": "@rupamotion/image",
+  "version": "0.0.0",
+  "description": "Tiny, fast, private image compression and conversion. Runs in the browser, in Node and in your terminal.",
+  "keywords": [
+    "cli",
+    "compression",
+    "converter",
+    "image",
+    "jpeg",
+    "png",
+    "rupamotion",
+    "wasm",
+    "webp"
+  ],
+  "homepage": "https://github.com/rupamotion/image#readme",
+  "bugs": "https://github.com/rupamotion/image/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rupamotion/image.git",
+    "directory": "npm/image"
+  },
+  "bin": {
+    "rupa-image": "bin/rupa-image.cjs"
+  },
+  "files": [
+    "index.js",
+    "node.js",
+    "api.js",
+    "index.d.ts",
+    "bin/",
+    "wasm/image.js",
+    "wasm/image_bg.wasm"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "node": "./node.js",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

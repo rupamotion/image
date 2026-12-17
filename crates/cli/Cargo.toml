@@ -1,0 +1,22 @@
+[package]
+name = "rupamotion-image-cli"
+description = "Command-line image compressor and converter. Tiny, fast, private."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["image", "compression", "converter", "cli"]
+categories = ["command-line-utilities", "multimedia::images"]
+
+[[bin]]
+name = "rupa-image"
+path = "src/main.rs"
+
+[dependencies]
+rupamotion-image.workspace = true
+lexopt.workspace = true
+
+[lints]
+workspace = true
