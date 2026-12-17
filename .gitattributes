@@ -20,3 +20,7 @@
 *.ppm binary
 *.pam binary
 *.wasm binary
+
+# Raw reference pixels written by tests/fixtures/generate.sh
+*.rgba binary
+*.rgba64 binary

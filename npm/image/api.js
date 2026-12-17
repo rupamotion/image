@@ -1,7 +1,9 @@
 // Shared API. index.js (browsers, bundlers) and node.js differ only in how they
 // load the WebAssembly module.
 import initWasm, {
+  convert as wasmConvert,
   detectFormat as wasmDetectFormat,
+  formatsJson as wasmFormatsJson,
   version as wasmVersion,
 } from "./wasm/image.js";
 
@@ -11,6 +13,8 @@ import initWasm, {
 export function createApi(loadModule) {
   /** @type {Promise<void> | undefined} */
   let ready;
+  /** @type {unknown[] | undefined} */
+  let formatList;
 
   function load() {
     ready ??= loadModule()
@@ -28,6 +32,15 @@ export function createApi(loadModule) {
     async detectFormat(bytes) {
       await load();
       return wasmDetectFormat(toBytes(bytes)) ?? null;
+    },
+    async convert(bytes, to, options = {}) {
+      await load();
+      return wasmConvert(toBytes(bytes), to, options.from ?? undefined);
+    },
+    async formats() {
+      await load();
+      formatList ??= JSON.parse(wasmFormatsJson());
+      return structuredClone(formatList);
     },
     async version() {
       await load();

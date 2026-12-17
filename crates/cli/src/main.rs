@@ -1,12 +1,18 @@
 //! `rupa-image`: command-line image compressor and converter.
 
+mod convert;
+mod output;
+
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rupamotion_image::{Format, VERSION, detect_format};
+use rupamotion_image::{Format, VERSION, can_decode, can_encode, detect_format};
+
+use crate::convert::{Job, format_of_path};
+use crate::output::{format_size, json_string};
 
 const HELP: &str = "\
 rupa-image: tiny, fast, private image compression and conversion
@@ -15,8 +21,17 @@ Usage:
   rupa-image <command> [options]
 
 Commands:
-  info <file>...   Show the format and size of image files
-  formats          List known image formats
+  convert <file>... --to <format>   Convert files, writing <name>.<ext> next to each
+  convert <file> -o <output>        Convert one file; the format follows the extension
+  info <file>...                    Show the format and size of image files
+  formats                           List formats and what can be read and written
+
+Convert options:
+  -o, --output <file>    Output file (single input only)
+  -t, --to <format>      Output format, such as qoi, bmp, pnm or tga
+  -f, --from <format>    Input format, when it cannot be detected (TGA)
+  -d, --out-dir <dir>    Directory for outputs (created if missing)
+      --force            Overwrite existing output files
 
 Options:
   --json           Print JSON instead of text
@@ -29,7 +44,7 @@ Everything runs on your machine. No image data leaves it.
 /// Bytes read from each file for format detection. AVIF/HEIF brand lists can be long.
 const SNIFF_LEN: u64 = 4096;
 
-const EXIT_FAILURE: u8 = 1;
+pub(crate) const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -38,16 +53,15 @@ enum Command {
     Version,
     Formats { json: bool },
     Info { files: Vec<PathBuf>, json: bool },
+    Convert(Job),
 }
 
 fn main() -> ExitCode {
     let command = match parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(error) => {
-            let _ = writeln!(
-                io::stderr(),
-                "rupa-image: {error}\n\nRun 'rupa-image --help' for usage."
-            );
+            let _ =
+                writeln!(io::stderr(), "rupa-image: {error}\n\nRun 'rupa-image --help' for usage.");
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -65,6 +79,12 @@ fn main() -> ExitCode {
     }
 }
 
+fn parse_format(name: &str) -> Result<Format, lexopt::Error> {
+    Format::from_id(name).or_else(|| Format::from_extension(name)).ok_or_else(|| {
+        format!("unknown format '{name}'; run 'rupa-image formats' for the list").into()
+    })
+}
+
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, lexopt::Error> {
     use lexopt::prelude::*;
 
@@ -72,27 +92,52 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, lexopt::Er
     let mut command: Option<String> = None;
     let mut operands = Vec::new();
     let mut json = false;
+    let mut force = false;
+    let (mut output, mut out_dir, mut to, mut from) = (None, None, None, None);
 
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help),
             Short('V') | Long("version") => return Ok(Command::Version),
             Long("json") => json = true,
+            Long("force") => force = true,
+            Short('o') | Long("output") => output = Some(PathBuf::from(parser.value()?)),
+            Short('d') | Long("out-dir") => out_dir = Some(PathBuf::from(parser.value()?)),
+            Short('t') | Long("to") => to = Some(parse_format(&parser.value()?.string()?)?),
+            Short('f') | Long("from") => from = Some(parse_format(&parser.value()?.string()?)?),
             Value(value) if command.is_none() => command = Some(value.string()?),
             Value(value) => operands.push(PathBuf::from(value)),
             _ => return Err(arg.unexpected()),
         }
     }
 
+    let convert_only =
+        output.is_some() || out_dir.is_some() || to.is_some() || from.is_some() || force;
+    if convert_only && command.as_deref() != Some("convert") {
+        return Err("-o, -d, --to, --from and --force only apply to 'convert'".into());
+    }
+
     match command.as_deref() {
         None => Ok(Command::Help),
         Some("info") if operands.is_empty() => Err("'info' needs at least one file".into()),
-        Some("info") => Ok(Command::Info {
-            files: operands,
-            json,
-        }),
+        Some("info") => Ok(Command::Info { files: operands, json }),
         Some("formats") if !operands.is_empty() => Err("'formats' takes no arguments".into()),
         Some("formats") => Ok(Command::Formats { json }),
+        Some("convert") => {
+            if operands.is_empty() {
+                return Err("'convert' needs at least one file".into());
+            }
+            if output.is_some() && (operands.len() > 1 || out_dir.is_some()) {
+                return Err("-o takes a single input and cannot be combined with --out-dir".into());
+            }
+            let to = to
+                .or_else(|| output.as_deref().and_then(format_of_path))
+                .ok_or("'convert' needs --to <format>, or -o with a known file extension")?;
+            if !can_encode(to) {
+                return Err(format!("writing {} is not supported yet", to.name()).into());
+            }
+            Ok(Command::Convert(Job { inputs: operands, output, out_dir, from, to, force, json }))
+        }
         Some(other) => Err(format!("unknown command '{other}'").into()),
     }
 }
@@ -103,6 +148,7 @@ fn run(command: &Command, out: &mut impl Write) -> io::Result<ExitCode> {
         Command::Version => writeln!(out, "rupa-image {VERSION}")?,
         Command::Formats { json } => write_formats(out, *json)?,
         Command::Info { files, json } => return write_info(out, files, *json),
+        Command::Convert(job) => return convert::run(job, out),
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -116,21 +162,31 @@ fn write_formats(out: &mut impl Write, json: bool) -> io::Result<()> {
                 format.extensions().iter().map(|e| json_string(e)).collect();
             write!(
                 out,
-                "{separator}{{\"id\":{},\"name\":{},\"mime\":{},\"extensions\":[{}]}}",
+                "{separator}{{\"id\":{},\"name\":{},\"mime\":{},\"extensions\":[{}],\"decode\":{},\"encode\":{}}}",
                 json_string(format.id()),
                 json_string(format.name()),
                 json_string(format.mime_type()),
-                extensions.join(",")
+                extensions.join(","),
+                can_decode(format),
+                can_encode(format),
             )?;
         }
         return out.write_all(b"]\n");
     }
+    let mark = |yes: bool| if yes { "yes" } else { "-" };
+    writeln!(
+        out,
+        "{:<6} {:<8} {:<5} {:<6} {:<24} extensions",
+        "id", "name", "read", "write", "mime"
+    )?;
     for format in Format::ALL {
         writeln!(
             out,
-            "{:<6} {:<8} {:<24} {}",
+            "{:<6} {:<8} {:<5} {:<6} {:<24} {}",
             format.id(),
             format.name(),
+            mark(can_decode(format)),
+            mark(can_encode(format)),
             format.mime_type(),
             format.extensions().join(", ")
         )?;
@@ -148,10 +204,7 @@ fn inspect(path: &Path) -> io::Result<FileInfo> {
     let bytes = file.metadata()?.len();
     let mut head = Vec::new();
     file.take(SNIFF_LEN).read_to_end(&mut head)?;
-    Ok(FileInfo {
-        format: detect_format(&head),
-        bytes,
-    })
+    Ok(FileInfo { format: detect_format(&head).or_else(|| format_of_path(path)), bytes })
 }
 
 fn write_info(out: &mut impl Write, files: &[PathBuf], json: bool) -> io::Result<ExitCode> {
@@ -168,19 +221,13 @@ fn write_info(out: &mut impl Write, files: &[PathBuf], json: bool) -> io::Result
             let body = match &result {
                 Ok(info) => format!(
                     "\"format\":{},\"mime\":{},\"bytes\":{}",
-                    info.format
-                        .map_or_else(|| "null".into(), |f| json_string(f.id())),
-                    info.format
-                        .map_or_else(|| "null".into(), |f| json_string(f.mime_type())),
+                    info.format.map_or_else(|| "null".into(), |f| json_string(f.id())),
+                    info.format.map_or_else(|| "null".into(), |f| json_string(f.mime_type())),
                     info.bytes
                 ),
                 Err(error) => format!("\"error\":{}", json_string(&error.to_string())),
             };
-            write!(
-                out,
-                "{separator}{{\"path\":{},{body}}}",
-                json_string(&shown)
-            )?;
+            write!(out, "{separator}{{\"path\":{},{body}}}", json_string(&shown))?;
         } else {
             match &result {
                 Ok(info) => writeln!(
@@ -198,59 +245,13 @@ fn write_info(out: &mut impl Write, files: &[PathBuf], json: bool) -> io::Result
     if json {
         out.write_all(b"]\n")?;
     }
-    Ok(if failed {
-        ExitCode::from(EXIT_FAILURE)
-    } else {
-        ExitCode::SUCCESS
-    })
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "sizes are shown rounded to one decimal"
-)]
-fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = UNITS[0];
-    for next in &UNITS[1..] {
-        if value < 1024.0 {
-            break;
-        }
-        value /= 1024.0;
-        unit = next;
-    }
-    format!("{value:.1} {unit}")
-}
-
-fn json_string(value: &str) -> String {
-    use std::fmt::Write as _;
-
-    let mut escaped = String::with_capacity(value.len().saturating_add(2));
-    escaped.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => escaped.push_str("\\\""),
-            '\\' => escaped.push_str("\\\\"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(escaped, "\\u{:04x}", u32::from(c));
-            }
-            c => escaped.push(c),
-        }
-    }
-    escaped.push('"');
-    escaped
+    Ok(if failed { ExitCode::from(EXIT_FAILURE) } else { ExitCode::SUCCESS })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, format_size, json_string, parse};
+    use super::{Command, Job, parse};
+    use rupamotion_image::Format;
     use std::path::PathBuf;
 
     fn args(list: &[&str]) -> Vec<std::ffi::OsString> {
@@ -261,10 +262,7 @@ mod tests {
     fn parses_commands() {
         assert_eq!(parse(args(&[])).unwrap(), Command::Help);
         assert_eq!(parse(args(&["-V"])).unwrap(), Command::Version);
-        assert_eq!(
-            parse(args(&["formats", "--json"])).unwrap(),
-            Command::Formats { json: true }
-        );
+        assert_eq!(parse(args(&["formats", "--json"])).unwrap(), Command::Formats { json: true });
         assert_eq!(
             parse(args(&["info", "a.png", "b.jpg"])).unwrap(),
             Command::Info {
@@ -275,25 +273,38 @@ mod tests {
     }
 
     #[test]
+    fn parses_convert() {
+        assert_eq!(
+            parse(args(&["convert", "a.bmp", "b.ppm", "--to", "qoi", "-d", "out"])).unwrap(),
+            Command::Convert(Job {
+                inputs: vec![PathBuf::from("a.bmp"), PathBuf::from("b.ppm")],
+                output: None,
+                out_dir: Some(PathBuf::from("out")),
+                from: None,
+                to: Format::Qoi,
+                force: false,
+                json: false,
+            })
+        );
+        let Command::Convert(job) =
+            parse(args(&["convert", "x", "-o", "y.TGA", "--from", "bmp", "--force"])).unwrap()
+        else {
+            panic!("expected convert");
+        };
+        assert_eq!((job.to, job.from, job.force), (Format::Tga, Some(Format::Bmp), true));
+    }
+
+    #[test]
     fn rejects_bad_usage() {
         assert!(parse(args(&["info"])).is_err());
         assert!(parse(args(&["formats", "extra"])).is_err());
         assert!(parse(args(&["explode"])).is_err());
         assert!(parse(args(&["info", "--nope", "a.png"])).is_err());
-    }
-
-    #[test]
-    fn formats_sizes() {
-        assert_eq!(format_size(0), "0 B");
-        assert_eq!(format_size(1023), "1023 B");
-        assert_eq!(format_size(1536), "1.5 KiB");
-        assert_eq!(format_size(5 * 1024 * 1024), "5.0 MiB");
-        assert_eq!(format_size(u64::MAX), "16.0 EiB");
-    }
-
-    #[test]
-    fn escapes_json() {
-        assert_eq!(json_string(r#"C:\a "b"	"#), r#""C:\\a \"b\"\t""#);
-        assert_eq!(json_string("\u{1}"), "\"\\u0001\"");
+        assert!(parse(args(&["info", "a.png", "--to", "qoi"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "--to", "nope"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "--to", "png"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "b.bmp", "-o", "c.qoi"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "-o", "c.unknown"])).is_err());
     }
 }

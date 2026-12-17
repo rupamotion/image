@@ -61,62 +61,16 @@ impl Format {
         match bytes {
             [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some(Self::Png),
             [0xFF, 0xD8, 0xFF, ..] => Some(Self::Jpeg),
-            [
-                b'R',
-                b'I',
-                b'F',
-                b'F',
-                _,
-                _,
-                _,
-                _,
-                b'W',
-                b'E',
-                b'B',
-                b'P',
-                ..,
-            ] => Some(Self::WebP),
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(Self::WebP),
             [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(Self::Gif),
             [b'q', b'o', b'i', b'f', ..] if bytes.len() >= 14 => Some(Self::Qoi),
             [b'P', b'1'..=b'7', b' ' | b'\t' | b'\n' | b'\r', ..] => Some(Self::Pnm),
             [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Some(Self::Tiff),
             [0xFF, 0x0A, ..]
-            | [
-                0,
-                0,
-                0,
-                0x0C,
-                b'J',
-                b'X',
-                b'L',
-                b' ',
-                0x0D,
-                0x0A,
-                0x87,
-                0x0A,
-                ..,
-            ] => Some(Self::JpegXl),
-            [
-                b'B',
-                b'M',
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                _,
-                h0,
-                h1,
-                h2,
-                h3,
-                ..,
-            ] => {
+            | [0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A, ..] => {
+                Some(Self::JpegXl)
+            }
+            [b'B', b'M', _, _, _, _, _, _, _, _, _, _, _, _, h0, h1, h2, h3, ..] => {
                 // The DIB header size identifies the bitmap header version.
                 let header_size = u32::from_le_bytes([*h0, *h1, *h2, *h3]);
                 matches!(header_size, 12 | 16 | 40 | 52 | 56 | 64 | 108 | 124).then_some(Self::Bmp)
@@ -212,20 +166,15 @@ impl Format {
     #[must_use]
     pub fn from_extension(extension: &str) -> Option<Self> {
         let extension = extension.strip_prefix('.').unwrap_or(extension);
-        Self::ALL.into_iter().find(|format| {
-            format
-                .extensions()
-                .iter()
-                .any(|e| e.eq_ignore_ascii_case(extension))
-        })
+        Self::ALL
+            .into_iter()
+            .find(|format| format.extensions().iter().any(|e| e.eq_ignore_ascii_case(extension)))
     }
 
     /// Looks up a format by its [`id`](Self::id), ignoring case.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|format| format.id().eq_ignore_ascii_case(id))
+        Self::ALL.into_iter().find(|format| format.id().eq_ignore_ascii_case(id))
     }
 }
 
@@ -234,11 +183,7 @@ fn detect_isobmff(bytes: &[u8]) -> Option<Format> {
     let (size, _) = bytes.split_first_chunk::<4>()?;
     let size = usize::try_from(u32::from_be_bytes(*size)).ok()?;
     // Size 0 means the box runs to the end of the file.
-    let end = if size == 0 {
-        bytes.len()
-    } else {
-        size.min(bytes.len())
-    };
+    let end = if size == 0 { bytes.len() } else { size.min(bytes.len()) };
     // Layout after the 8-byte box header: major brand, minor version, compatible brands.
     let body = bytes.get(8..end)?;
     let (major, rest) = body.split_first_chunk::<4>()?;
@@ -284,10 +229,7 @@ mod tests {
             (Format::JpegXl, b"\0\0\0\x0cJXL \r\n\x87\n".to_vec()),
             (Format::Bmp, bmp),
             (Format::Ico, vec![0, 0, 1, 0, 1, 0, 16, 16, 0, 0]),
-            (
-                Format::Avif,
-                b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf".to_vec(),
-            ),
+            (Format::Avif, b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf".to_vec()),
             (Format::Avif, b"\0\0\0\x18ftypmif1\0\0\0\0avifmif1".to_vec()),
             (Format::Heif, b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec()),
         ]

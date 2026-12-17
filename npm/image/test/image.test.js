@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // Self-reference through package.json "exports", like a real consumer.
-import { detectFormat, version } from "@rupamotion/image";
+import { convert, detectFormat, formats, version } from "@rupamotion/image";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -17,6 +17,42 @@ test("detects formats from bytes", async () => {
 
 test("rejects non-byte input", async () => {
   await assert.rejects(detectFormat("not bytes"), TypeError);
+});
+
+const PPM = new TextEncoder().encode("P6\n2 1\n255\n");
+const PIXELS = new Uint8Array([1, 2, 3, 250, 251, 252]);
+const IMAGE = new Uint8Array([...PPM, ...PIXELS]);
+
+test("converts between formats and back", async () => {
+  const qoi = await convert(IMAGE, "qoi");
+  assert.equal(await detectFormat(qoi), "qoi");
+  const tga = await convert(qoi, "tga");
+  const back = await convert(tga, "pnm", { from: "tga" });
+  assert.deepEqual(back, IMAGE);
+});
+
+test("rejects unsupported and damaged input with an Error", async () => {
+  await assert.rejects(convert(IMAGE, "png"), /writing PNG is not supported/);
+  await assert.rejects(convert(PNG, "qoi"), /reading PNG is not supported/);
+  await assert.rejects(convert(new Uint8Array([1, 2, 3]), "qoi"), /unknown image format/);
+  await assert.rejects(convert(PPM, "qoi"), Error);
+  await assert.rejects(convert(IMAGE, "nope"), /unknown format/);
+});
+
+test("lists formats with capabilities", async () => {
+  const list = await formats();
+  const qoi = list.find((f) => f.id === "qoi");
+  assert.deepEqual(qoi, {
+    id: "qoi",
+    name: "QOI",
+    mime: "image/qoi",
+    extensions: ["qoi"],
+    decode: true,
+    encode: true,
+  });
+  assert.equal(list.find((f) => f.id === "png").encode, false);
+  list.length = 0; // callers get a copy
+  assert.ok((await formats()).length > 0);
 });
 
 test("reports the core version", async () => {

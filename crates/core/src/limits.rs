@@ -92,14 +92,8 @@ mod tests {
     #[test]
     fn rejects_zero_sides() {
         let limits = Limits::default();
-        assert_eq!(
-            limits.buffer_len(0, 1, PixelFormat::Rgb8),
-            Err(Error::EmptyImage)
-        );
-        assert_eq!(
-            limits.buffer_len(1, 0, PixelFormat::Rgb8),
-            Err(Error::EmptyImage)
-        );
+        assert_eq!(limits.buffer_len(0, 1, PixelFormat::Rgb8), Err(Error::EmptyImage));
+        assert_eq!(limits.buffer_len(1, 0, PixelFormat::Rgb8), Err(Error::EmptyImage));
     }
 
     #[test]
@@ -111,29 +105,12 @@ mod tests {
 
     #[test]
     fn rejects_each_limit() {
-        let limits = Limits {
-            max_width: 10,
-            max_height: 10,
-            max_pixels: 50,
-            max_alloc_bytes: 100,
-        };
+        let limits = Limits { max_width: 10, max_height: 10, max_pixels: 50, max_alloc_bytes: 100 };
         let rgba = PixelFormat::Rgba8;
-        assert_eq!(
-            limits.buffer_len(11, 1, rgba),
-            Err(Error::LimitExceeded(LimitKind::Width))
-        );
-        assert_eq!(
-            limits.buffer_len(1, 11, rgba),
-            Err(Error::LimitExceeded(LimitKind::Height))
-        );
-        assert_eq!(
-            limits.buffer_len(10, 6, rgba),
-            Err(Error::LimitExceeded(LimitKind::Pixels))
-        );
-        assert_eq!(
-            limits.buffer_len(5, 6, rgba),
-            Err(Error::LimitExceeded(LimitKind::Memory))
-        );
+        assert_eq!(limits.buffer_len(11, 1, rgba), Err(Error::LimitExceeded(LimitKind::Width)));
+        assert_eq!(limits.buffer_len(1, 11, rgba), Err(Error::LimitExceeded(LimitKind::Height)));
+        assert_eq!(limits.buffer_len(10, 6, rgba), Err(Error::LimitExceeded(LimitKind::Pixels)));
+        assert_eq!(limits.buffer_len(5, 6, rgba), Err(Error::LimitExceeded(LimitKind::Memory)));
         assert_eq!(limits.buffer_len(5, 5, rgba), Ok(100));
     }
 

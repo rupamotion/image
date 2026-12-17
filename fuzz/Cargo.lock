@@ -90,6 +90,9 @@ dependencies = [
 [[package]]
 name = "rupamotion-image-basic"
 version = "0.0.0"
+dependencies = [
+ "rupamotion-image-core",
+]
 
 [[package]]
 name = "rupamotion-image-core"

@@ -3,12 +3,8 @@
 use libfuzzer_sys::fuzz_target;
 use rupamotion_image_core::{Limits, PixelFormat};
 
-const FORMATS: [PixelFormat; 4] = [
-    PixelFormat::Gray8,
-    PixelFormat::Rgba8,
-    PixelFormat::Rgba16,
-    PixelFormat::RgbaF32,
-];
+const FORMATS: [PixelFormat; 4] =
+    [PixelFormat::Gray8, PixelFormat::Rgba8, PixelFormat::Rgba16, PixelFormat::RgbaF32];
 
 fuzz_target!(|input: (u32, u32, u8)| {
     let (width, height, format) = input;

@@ -19,13 +19,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [detect_format, limits]
+        target: [detect_format, limits, decode_bmp, decode_qoi, decode_pnm, decode_tga]
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install nightly --profile minimal
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
+      - name: Seed the corpus with the test fixtures
+        run: mkdir -p fuzz/corpus/${{ matrix.target }} && cp tests/fixtures/*.{bmp,qoi,pbm,pgm,ppm,pam,tga} fuzz/corpus/${{ matrix.target }}/
       - name: Fuzz
         run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || '600' }}
       - name: Upload crashing inputs

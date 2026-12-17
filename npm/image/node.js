@@ -4,5 +4,7 @@ import { createApi } from "./api.js";
 
 const api = createApi(() => readFile(new URL("./wasm/image_bg.wasm", import.meta.url)));
 
+export const convert = api.convert;
 export const detectFormat = api.detectFormat;
+export const formats = api.formats;
 export const version = api.version;

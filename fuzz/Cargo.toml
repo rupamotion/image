@@ -26,3 +26,31 @@ path = "fuzz_targets/limits.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decode_bmp"
+path = "fuzz_targets/decode_bmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_qoi"
+path = "fuzz_targets/decode_qoi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_pnm"
+path = "fuzz_targets/decode_pnm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_tga"
+path = "fuzz_targets/decode_tga.rs"
+test = false
+doc = false
+bench = false

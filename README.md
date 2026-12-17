@@ -9,7 +9,7 @@ One Rust core, three ways to use it:
 - **Web app**: drag, drop, done, entirely in your browser
 
 > [!WARNING]
-> Early development. Format detection works today; compression and conversion are being built. Nothing is stable before 1.0.
+> Early development. Conversion between BMP, QOI, Netpbm and TGA works today; PNG, JPEG, WebP and compression are being built. Nothing is stable before 1.0.
 
 ## Why
 
@@ -22,13 +22,15 @@ One Rust core, three ways to use it:
 ## Quick start
 
 ```sh
-npx @rupamotion/image info photo.jpg
+npx @rupamotion/image convert scan.bmp --to qoi
+npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
 npx @rupamotion/image formats
 ```
 
 ```js
-import { detectFormat } from "@rupamotion/image";
+import { convert, detectFormat } from "@rupamotion/image";
 
+const qoi = await convert(bytes, "qoi"); // Uint8Array
 await detectFormat(bytes); // "png", "jpeg", "webp", ... or null
 ```
 
@@ -39,15 +41,17 @@ rupamotion-image = "0.0"
 
 ## Formats
 
-| Format                |    Detect    |       Decode       | Encode  |
-| --------------------- | :----------: | :----------------: | :-----: |
-| PNG, JPEG, WebP, GIF  |      ✅      |      planned       | planned |
-| BMP, QOI, Netpbm, ICO |      ✅      |      planned       | planned |
-| TGA                   | by extension |      planned       | planned |
-| TIFF, AVIF, JPEG XL   |      ✅      |      planned       |  later  |
-| HEIF/HEIC             |      ✅      | under legal review |   no    |
+| Format                             |    Detect    |        Read        |  Write  |
+| ---------------------------------- | :----------: | :----------------: | :-----: |
+| BMP, QOI, Netpbm (PBM/PGM/PPM/PAM) |      ✅      |         ✅         |   ✅    |
+| TGA                                | by extension |         ✅         |   ✅    |
+| PNG, JPEG, WebP, GIF               |      ✅      |      planned       | planned |
+| ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |  later  |
+| HEIF/HEIC                          |      ✅      | under legal review |   no    |
 
-Encoders and optimizers are written in-house, since they decide quality and size. Complex decoders use well-tested, fuzzed Rust crates. [docs/architecture.md](docs/architecture.md#key-decisions) explains why.
+Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. Netpbm keeps 16-bit samples; the other formats store 8 bits.
+
+Decoders are checked against ffmpeg, an independent implementation, on fixtures it writes, and ffmpeg must read our files back pixel for pixel. Encoders and optimizers are written in-house, since they decide quality and size. Complex decoders use well-tested, fuzzed Rust crates. [docs/architecture.md](docs/architecture.md#key-decisions) explains why.
 
 ## Repository layout
 

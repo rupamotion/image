@@ -6,12 +6,15 @@
 //!
 //! The API is unstable until 1.0.
 
+pub mod buffer;
 mod codec;
+mod convert;
 mod error;
 mod format;
 mod image;
 mod limits;
 mod pixel;
+mod reader;
 
 pub use codec::{Decoder, Encoder};
 pub use error::{Error, LimitKind, Result};
@@ -19,3 +22,4 @@ pub use format::Format;
 pub use image::Image;
 pub use limits::Limits;
 pub use pixel::PixelFormat;
+pub use reader::Reader;

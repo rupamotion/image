@@ -104,11 +104,7 @@ impl Target {
     }
 
     fn binary_name(&self) -> &'static str {
-        if self.os == "win32" {
-            "rupa-image.exe"
-        } else {
-            "rupa-image"
-        }
+        if self.os == "win32" { "rupa-image.exe" } else { "rupa-image" }
     }
 }
 
@@ -164,10 +160,7 @@ fn cmd(program: &str, args: &[&str]) -> Result {
 
 fn cmd_output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 // ---------------------------------------------------------------- wasm
@@ -211,14 +204,7 @@ fn wasm(dev: bool) -> Result {
     }
     let input_str = input.to_string_lossy().into_owned();
     let out_str = out_dir.to_string_lossy().into_owned();
-    let mut bindgen = vec![
-        "--target",
-        "web",
-        "--out-name",
-        "image",
-        "--out-dir",
-        &out_str,
-    ];
+    let mut bindgen = vec!["--target", "web", "--out-name", "image", "--out-dir", &out_str];
     if dev {
         bindgen.push("--debug");
     }
@@ -234,26 +220,14 @@ fn wasm(dev: bool) -> Result {
         let module_str = module.to_string_lossy().into_owned();
         cmd(
             "wasm-opt",
-            &[
-                "-O3",
-                "--all-features",
-                "--strip-debug",
-                &module_str,
-                "-o",
-                &module_str,
-            ],
+            &["-O3", "--all-features", "--strip-debug", &module_str, "-o", &module_str],
         )?;
     } else {
         eprintln!("xtask: wasm-opt not found, skipping. Install binaryen for a smaller module.");
     }
 
     let raw = fs::metadata(&module)?.len();
-    println!(
-        "wasm: {} ({} gzip) -> {}",
-        human(raw),
-        human(gzip_len(&module)?),
-        out_dir.display()
-    );
+    println!("wasm: {} ({} gzip) -> {}", human(raw), human(gzip_len(&module)?), out_dir.display());
     Ok(())
 }
 
@@ -262,14 +236,9 @@ fn locked_version(package: &str) -> Result<String> {
         format!("could not read Cargo.lock ({error}); run `cargo generate-lockfile`")
     })?;
     let needle = format!("name = \"{package}\"\nversion = \"");
-    let start = lock
-        .find(&needle)
-        .ok_or_else(|| format!("{package} is not in Cargo.lock"))?;
+    let start = lock.find(&needle).ok_or_else(|| format!("{package} is not in Cargo.lock"))?;
     let rest = lock.get(start + needle.len()..).unwrap_or_default();
-    rest.split('"')
-        .next()
-        .map(str::to_owned)
-        .ok_or_else(|| "malformed Cargo.lock".into())
+    rest.split('"').next().map(str::to_owned).ok_or_else(|| "malformed Cargo.lock".into())
 }
 
 // ---------------------------------------------------------------- size
@@ -283,20 +252,12 @@ fn size() -> Result {
         return Err("npm/image/wasm/image_bg.wasm not found; run `cargo xtask wasm` first".into());
     }
     let wasm = gzip_len(&module)?;
-    println!(
-        "wasm (gzip): {:>10} / {}",
-        human(wasm),
-        human(WASM_BUDGET_GZIP)
-    );
+    println!("wasm (gzip): {:>10} / {}", human(wasm), human(WASM_BUDGET_GZIP));
     if wasm > WASM_BUDGET_GZIP {
         over.push("wasm");
     }
 
-    let exe = if cfg!(windows) {
-        "rupa-image.exe"
-    } else {
-        "rupa-image"
-    };
+    let exe = if cfg!(windows) { "rupa-image.exe" } else { "rupa-image" };
     let cli = root.join("target/release").join(exe);
     if cli.exists() {
         let len = fs::metadata(&cli)?.len();
@@ -310,11 +271,7 @@ fn size() -> Result {
         );
     }
 
-    if over.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("over budget: {}", over.join(", ")).into())
-    }
+    if over.is_empty() { Ok(()) } else { Err(format!("over budget: {}", over.join(", ")).into()) }
 }
 
 fn gzip_len(path: &Path) -> Result<u64> {
@@ -374,10 +331,8 @@ fn check_versions() -> Result {
     let mut problems = Vec::new();
 
     let package_json = root.join("npm/image/package.json");
-    let npm_version = read_json(&package_json)?
-        .get("version")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let npm_version =
+        read_json(&package_json)?.get("version").and_then(Value::as_str).map(str::to_owned);
     if npm_version.as_deref() != Some(version.as_str()) {
         problems.push(format!(
             "npm/image/package.json has version {npm_version:?}, Cargo.toml has {version}"
@@ -403,12 +358,7 @@ fn check_versions() -> Result {
 }
 
 fn bump_version(new: &str) -> Result {
-    let valid = new
-        .split_once('-')
-        .map_or(new, |(core, _)| core)
-        .split('.')
-        .count()
-        == 3
+    let valid = new.split_once('-').map_or(new, |(core, _)| core).split('.').count() == 3
         && new
             .split_once('-')
             .map_or(new, |(core, _)| core)
@@ -429,11 +379,7 @@ fn bump_version(new: &str) -> Result {
         .map(|line| {
             let internal =
                 line.trim_start().starts_with("version") || line.contains("path = \"crates/");
-            if internal {
-                line.replace(&from, &to)
-            } else {
-                line.to_owned()
-            }
+            if internal { line.replace(&from, &to) } else { line.to_owned() }
         })
         .collect();
     fs::write(&manifest_path, updated.join("\n") + "\n")?;
@@ -481,9 +427,7 @@ fn npm_platform(triple: &str, binary: &Path, dir: &Path) -> Result {
     if let (Some(libc), Value::Object(map)) = (target.libc, &mut package) {
         map.insert("libc".into(), json!([libc]));
     }
-    let Value::Object(map) = package else {
-        unreachable!()
-    };
+    let Value::Object(map) = package else { unreachable!() };
     write_json(&dir.join("package.json"), map)?;
     fs::write(
         dir.join("README.md"),
@@ -502,16 +446,11 @@ fn npm_prepare() -> Result {
     let version = workspace_version()?;
     let package_json = root().join("npm/image/package.json");
     let mut map = read_json(&package_json)?;
-    let deps: Map<String, Value> = TARGETS
-        .iter()
-        .map(|target| (target.package_name(), json!(version)))
-        .collect();
+    let deps: Map<String, Value> =
+        TARGETS.iter().map(|target| (target.package_name(), json!(version))).collect();
     map.insert("version".into(), json!(version));
     map.insert("optionalDependencies".into(), Value::Object(deps));
     write_json(&package_json, map)?;
-    println!(
-        "{NPM_PACKAGE} {version}: added {} platform packages",
-        TARGETS.len()
-    );
+    println!("{NPM_PACKAGE} {version}: added {} platform packages", TARGETS.len());
     Ok(())
 }

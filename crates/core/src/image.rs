@@ -26,16 +26,8 @@ impl Image {
         limits: &Limits,
     ) -> Result<Self> {
         let len = limits.buffer_len(width, height, pixel_format)?;
-        let mut data = Vec::new();
-        data.try_reserve_exact(len)
-            .map_err(|_| Error::OutOfMemory)?;
-        data.resize(len, 0);
-        Ok(Self {
-            width,
-            height,
-            pixel_format,
-            data,
-        })
+        let data = crate::buffer::try_zeroed(len)?;
+        Ok(Self { width, height, pixel_format, data })
     }
 
     /// Wraps an existing pixel buffer.
@@ -52,17 +44,9 @@ impl Image {
     ) -> Result<Self> {
         let expected = limits.buffer_len(width, height, pixel_format)?;
         if data.len() != expected {
-            return Err(Error::BufferSizeMismatch {
-                expected,
-                actual: data.len(),
-            });
+            return Err(Error::BufferSizeMismatch { expected, actual: data.len() });
         }
-        Ok(Self {
-            width,
-            height,
-            pixel_format,
-            data,
-        })
+        Ok(Self { width, height, pixel_format, data })
     }
 
     /// Width in pixels. Never zero.
@@ -116,13 +100,7 @@ mod tests {
     #[test]
     fn from_raw_rejects_wrong_length() {
         let result = Image::from_raw(2, 2, PixelFormat::Rgb8, vec![0; 11], &Limits::default());
-        assert_eq!(
-            result,
-            Err(Error::BufferSizeMismatch {
-                expected: 12,
-                actual: 11
-            })
-        );
+        assert_eq!(result, Err(Error::BufferSizeMismatch { expected: 12, actual: 11 }));
     }
 
     #[test]

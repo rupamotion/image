@@ -1,0 +1,108 @@
+//! Encodes images with every encoder, decodes the files with ffmpeg, and checks
+//! that ffmpeg sees exactly our pixels. Needs ffmpeg on PATH, so it is ignored
+//! by default: `cargo test -p rupamotion-image --test interop -- --ignored`.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation
+)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use rupamotion_image::{Format, Image, Limits, PixelFormat, encode};
+
+fn image(format: PixelFormat, width: u32, height: u32) -> Image {
+    let channels = usize::from(format.bytes_per_pixel());
+    let data = (0..(width * height) as usize * channels)
+        .map(|i| {
+            let (pixel, channel) = (i / channels, i % channels);
+            let (x, y) = (pixel % width as usize, pixel / width as usize);
+            // Flat stretches (runs), gradients and an alpha ramp.
+            match channel {
+                3 if format == PixelFormat::Rgba8 => (255 - x * 7 - y * 3) as u8,
+                1 if format == PixelFormat::GrayAlpha8 => (255 - x * 9) as u8,
+                _ if x < width as usize / 3 => 40,
+                _ => (x * 5 + y * 31 + channel * 60) as u8,
+            }
+        })
+        .collect();
+    Image::from_raw(width, height, format, data, &Limits::default()).unwrap()
+}
+
+/// The extension ffmpeg needs to pick the right demuxer for our output.
+fn extension(format: Format, encoded: &[u8]) -> &'static str {
+    match (format, encoded) {
+        (Format::Pnm, [b'P', b'5', ..]) => "pgm",
+        (Format::Pnm, [b'P', b'6', ..]) => "ppm",
+        (Format::Pnm, _) => "pam",
+        (Format::Bmp, _) => "bmp",
+        (Format::Qoi, _) => "qoi",
+        _ => "tga",
+    }
+}
+
+fn ffmpeg_rgba(path: &PathBuf, wide: bool) -> Vec<u8> {
+    let pix_fmt = if wide { "rgba64le" } else { "rgba" };
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-f", "rawvideo", "-pix_fmt", pix_fmt, "-"])
+        .output()
+        .expect("ffmpeg must be installed to run this test");
+    assert!(output.status.success(), "ffmpeg failed: {}", String::from_utf8_lossy(&output.stderr));
+    output.stdout
+}
+
+#[test]
+#[ignore = "needs ffmpeg"]
+fn ffmpeg_reads_our_files_exactly() {
+    let dir = std::env::temp_dir().join(format!("rupa-image-interop-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        (PixelFormat::Rgba8, 7, 5),
+        (PixelFormat::Rgb8, 300, 3),
+        (PixelFormat::Gray8, 9, 4),
+        (PixelFormat::GrayAlpha8, 6, 2),
+    ];
+    let mut failures = Vec::new();
+    for (pixel_format, width, height) in cases {
+        let source = image(pixel_format, width, height);
+        let expected = source.to_pixel_format(PixelFormat::Rgba8, &Limits::default()).unwrap();
+        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga] {
+            let encoded = encode(&source, format).unwrap();
+            let path = dir
+                .join(format!("{pixel_format:?}-{width}x{height}.{}", extension(format, &encoded)));
+            fs::write(&path, &encoded).unwrap();
+            if ffmpeg_rgba(&path, false) != expected.data() {
+                failures.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    // 16-bit survives in Netpbm.
+    let wide: Vec<u8> =
+        (0..5 * 3 * 3).flat_map(|i: u32| ((i * 4099) as u16).to_ne_bytes()).collect();
+    let source = Image::from_raw(5, 3, PixelFormat::Rgb16, wide, &Limits::default()).unwrap();
+    let expected: Vec<u8> = source
+        .to_pixel_format(PixelFormat::Rgba16, &Limits::default())
+        .unwrap()
+        .data()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|s| u16::from_ne_bytes(*s).to_le_bytes())
+        .collect();
+    let path = dir.join("rgb16.ppm");
+    fs::write(&path, encode(&source, Format::Pnm).unwrap()).unwrap();
+    if ffmpeg_rgba(&path, true) != expected {
+        failures.push(String::from("rgb16.ppm"));
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "ffmpeg decodes these differently: {failures:?}");
+}

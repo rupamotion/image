@@ -42,6 +42,11 @@ jobs:
       - name: Versions in sync
         if: matrix.os == 'ubuntu-latest'
         run: cargo xtask version
+      - name: Interop with ffmpeg (our encoders, ffmpeg's decoder)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          cargo test -p rupamotion-image --test interop --locked -- --ignored
 
   web:
     name: WASM, npm package and web app

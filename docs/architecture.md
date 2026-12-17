@@ -36,14 +36,24 @@
 | `crates/cli`                        | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                     |
 | `crates/wasm`                       | not published              | wasm-bindgen layer, packaged into `@rupamotion/image`.                                       |
 
-## Processing pipeline (planned)
+## Processing pipeline
 
 1. **Detect** the format from the file signature (`Format::detect`), falling back to the file extension.
 2. **Check limits** with the declared dimensions before any pixel memory is allocated.
 3. **Decode** into an `Image`: dimensions, pixel format, ICC profile and metadata.
 4. **Transform** as needed: color conversion, alpha handling, bit-depth reduction.
-5. **Encode**. In "visually lossless" mode, search for the smallest output whose SSIMULACRA2 score stays above the target.
-6. **Guard**: if the result is not smaller than the input, return the input unchanged.
+5. **Encode**, choosing the smallest layout that keeps every pixel (gray when possible, alpha only when used).
+6. Planned: in "visually lossless" mode, search for the smallest output whose SSIMULACRA2 score stays above the target, and return the input unchanged when the result is not smaller.
+
+The facade crate's `decode_as` and `encode` dispatch on `Format` to the codec crates enabled as Cargo features; `can_decode` and `can_encode` report what a build supports.
+
+## Testing
+
+- **Unit tests** in every codec cover each variant, malformed headers, truncation at every byte, and "decompression bomb" headers that must fail before allocating.
+- **Fixtures** (`tests/fixtures`) are written by ffmpeg; our decoder must produce the pixels ffmpeg decodes from the same file.
+- **Interop** (`crates/image/tests/interop.rs`): ffmpeg must decode our encoders' output to exactly our pixels.
+- **Mutation test** (`crates/image/tests/robustness.rs`): corrupted fixtures must never panic any decoder, and any image a decoder accepts must round trip through every encoder.
+- **cargo-fuzz** (`fuzz/`): the same properties, explored nightly by libFuzzer.
 
 ## Design rules
 

@@ -1,13 +1,16 @@
 [package]
 name = "rupamotion-image-basic"
-description = "BMP, QOI, TGA, Netpbm and ICO codecs for Rupamotion Image."
+description = "BMP, QOI, TGA and Netpbm codecs for Rupamotion Image."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["image", "compression", "codec"]
-categories = ["multimedia::images"]
+keywords = ["image", "bmp", "qoi", "tga", "netpbm"]
+categories = ["multimedia::images", "multimedia::encoding"]
+
+[dependencies]
+rupamotion-image-core.workspace = true
 
 [lints]
 workspace = true

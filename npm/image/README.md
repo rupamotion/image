@@ -2,12 +2,13 @@
 
 Tiny, fast, private image compression and conversion. Runs in the browser, in Node and in your terminal. Your images never leave your device.
 
-> **Status: early development.** Format detection works; compression and conversion are coming. The API will change before 1.0.
+> **Status: early development.** Converts between BMP, QOI, Netpbm and TGA; PNG, JPEG, WebP and compression are coming. The API will change before 1.0.
 
 ## Command line
 
 ```sh
-npx @rupamotion/image info photo.jpg
+npx @rupamotion/image convert scan.bmp --to qoi
+npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
 npx @rupamotion/image formats
 ```
 
@@ -23,10 +24,13 @@ npm downloads one prebuilt native binary for your platform (Windows, macOS and L
 ## JavaScript
 
 ```js
-import { detectFormat } from "@rupamotion/image";
+import { convert, detectFormat, formats } from "@rupamotion/image";
 
 const bytes = new Uint8Array(await file.arrayBuffer());
-console.log(await detectFormat(bytes)); // "png", "jpeg", ... or null
+await detectFormat(bytes); // "bmp", "png", ... or null
+const qoi = await convert(bytes, "qoi"); // Uint8Array
+const tga = await convert(tgaBytes, "bmp", { from: "tga" }); // TGA has no signature
+(await formats()).filter((f) => f.encode); // what this version can write
 ```
 
 Works in browsers, bundlers (Vite, webpack, Rollup), Node 20+, Deno and Bun. It runs on WebAssembly and makes no network requests.

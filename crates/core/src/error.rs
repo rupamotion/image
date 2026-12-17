@@ -18,6 +18,19 @@ pub enum Error {
         /// Short, static description of what is wrong.
         reason: &'static str,
     },
+    /// The input ends before the data its header announces.
+    Truncated,
+    /// The input uses a valid but unsupported feature of its format.
+    UnsupportedFeature {
+        /// Short, static description of the feature.
+        feature: &'static str,
+    },
+    /// The image cannot be stored in the requested format, for example because
+    /// it is larger than the format allows.
+    Unrepresentable {
+        /// Short, static description of why.
+        reason: &'static str,
+    },
     /// The image is larger than the configured [`Limits`](crate::Limits) allow.
     LimitExceeded(LimitKind),
     /// Width or height is zero.
@@ -54,6 +67,11 @@ impl fmt::Display for Error {
             Self::UnknownFormat => f.write_str("unknown image format"),
             Self::UnsupportedFormat => f.write_str("image format is not supported by this build"),
             Self::Malformed { reason } => write!(f, "malformed image: {reason}"),
+            Self::Truncated => f.write_str("image data ends unexpectedly"),
+            Self::UnsupportedFeature { feature } => write!(f, "unsupported feature: {feature}"),
+            Self::Unrepresentable { reason } => {
+                write!(f, "image cannot be stored in this format: {reason}")
+            }
             Self::LimitExceeded(kind) => write!(f, "image exceeds the {kind} limit"),
             Self::EmptyImage => f.write_str("image width and height must be non-zero"),
             Self::BufferSizeMismatch { expected, actual } => {
