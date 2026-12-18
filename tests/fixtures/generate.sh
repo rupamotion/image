@@ -25,7 +25,7 @@ fixture() {
   shift 3
   ff -f rawvideo -pix_fmt rgba -s "$size" -i "$source" -frames:v 1 -pix_fmt "$pix_fmt" "$@" "$file"
   case $pix_fmt in
-    gray16be | rgb48be | rgba64be) ff -i "$file" -f rawvideo -pix_fmt rgba64le "$file.rgba64" ;;
+    gray16be | rgb48be | rgba64be | ya16be) ff -i "$file" -f rawvideo -pix_fmt rgba64le "$file.rgba64" ;;
     *) ff -i "$file" -f rawvideo -pix_fmt rgba "$file.rgba" ;;
   esac
 }
@@ -60,6 +60,25 @@ fixture pnm-rgb48.ppm rgb48be source-7x5.rgba
 fixture pnm-rgba.pam rgba source-7x5.rgba
 fixture pnm-graya.pam ya8 source-7x5.rgba
 fixture pnm-rgba64.pam rgba64be source-7x5.rgba
+
+fixture png-rgb24.png rgb24 source-7x5.rgba
+fixture png-rgba.png rgba source-7x5.rgba
+fixture png-rgb48.png rgb48be source-7x5.rgba
+fixture png-rgba64.png rgba64be source-7x5.rgba
+fixture png-pal8.png pal8 source-7x5.rgba
+fixture png-gray.png gray source-7x5.rgba
+fixture png-graya.png ya8 source-7x5.rgba
+fixture png-gray16.png gray16be source-7x5.rgba
+fixture png-graya16.png ya16be source-7x5.rgba
+fixture png-mono.png monob source-7x5.rgba
+fixture png-wide.png rgb24 source-300x3.rgba
+
+# PNG variants ffmpeg does not write; ffmpeg still decodes the references.
+python3 generate_png.py 2>/dev/null || python generate_png.py
+for file in png-interlaced-rgb.png png-gray4.png png-gray2-interlaced.png png-trns-rgb.png png-pal4-trns.png; do
+  ff -i "$file" -f rawvideo -pix_fmt rgba "$file.rgba"
+done
+ff -i png-trns-gray16.png -f rawvideo -pix_fmt rgba64le png-trns-gray16.png.rgba64
 
 rm source-*.rgba
 echo "fixtures regenerated"

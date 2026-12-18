@@ -1,3 +1,5 @@
+#![allow(dead_code)] // each target uses only part of this module
+
 //! Shared by the fuzz targets.
 
 use rupamotion_image::{Format, Image, Limits, decode_as, encode};
@@ -10,7 +12,7 @@ pub fn limits() -> Limits {
     limits
 }
 
-pub const FORMATS: [Format; 4] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga];
+pub const FORMATS: [Format; 5] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png];
 
 /// Any image a decoder accepts must survive every encoder unchanged.
 pub fn assert_round_trips(image: &Image) {

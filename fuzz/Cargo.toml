@@ -11,6 +11,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 rupamotion-image = { path = "../crates/image" }
 rupamotion-image-core = { path = "../crates/core" }
+rupamotion-image-png = { path = "../crates/png" }
+# Independent DEFLATE decoder for the deflate round-trip target.
+miniz_oxide = "0.8"
 
 # One target per parser. Every decoder gets a target here when it lands.
 [[bin]]
@@ -51,6 +54,27 @@ bench = false
 [[bin]]
 name = "decode_tga"
 path = "fuzz_targets/decode_tga.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_png"
+path = "fuzz_targets/decode_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deflate"
+path = "fuzz_targets/deflate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "optimize_png"
+path = "fuzz_targets/optimize_png.rs"
 test = false
 doc = false
 bench = false

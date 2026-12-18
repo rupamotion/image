@@ -29,7 +29,12 @@ export interface FormatInfo {
   decode: boolean;
   /** Whether images can be written in this format. */
   encode: boolean;
+  /** Whether files in this format can be made smaller without changing pixels. */
+  optimize: boolean;
 }
+
+/** How hard to search for a small file. */
+export type Effort = "fast" | "default" | "max";
 
 export interface ConvertOptions {
   /**
@@ -37,6 +42,15 @@ export interface ConvertOptions {
    * signature, so it always needs this.
    */
   from?: Format;
+  /** How hard to search for a small file (PNG). Defaults to `"default"`. */
+  effort?: Effort;
+}
+
+export interface OptimizeOptions {
+  /** How hard to search for a small file. Defaults to `"default"`. */
+  effort?: Effort;
+  /** Keep text, time and Exif metadata. Color profiles are always kept. */
+  keepMetadata?: boolean;
 }
 
 /**
@@ -48,6 +62,16 @@ export function convert(
   bytes: ImageInput,
   to: Format,
   options?: ConvertOptions,
+): Promise<Uint8Array<ArrayBuffer>>;
+
+/**
+ * Makes a file smaller without changing a single pixel (PNG). Resolves to the
+ * input unchanged when it cannot be made smaller. Color profiles, gamma and
+ * resolution are kept; text, time and Exif metadata only with `keepMetadata`.
+ */
+export function optimize(
+  bytes: ImageInput,
+  options?: OptimizeOptions,
 ): Promise<Uint8Array<ArrayBuffer>>;
 
 /**

@@ -52,6 +52,15 @@ impl Image {
         self.pixel_format().channels() <= 2 || self.pixels16().all(|[r, g, b, _]| r == g && g == b)
     }
 
+    /// Whether both images have the same size and the same pixels, compared as
+    /// 16-bit RGBA so that different layouts of equal pixels match.
+    #[must_use]
+    pub fn same_pixels(&self, other: &Self) -> bool {
+        self.width() == other.width()
+            && self.height() == other.height()
+            && self.pixels16().eq(other.pixels16())
+    }
+
     fn pixels16(&self) -> impl Iterator<Item = Rgba16> + '_ {
         let format = self.pixel_format();
         self.data()
@@ -239,6 +248,16 @@ mod tests {
         assert!(image(PixelFormat::Rgb8, vec![9, 9, 9, 4, 4, 4]).is_grayscale());
         assert!(!image(PixelFormat::Rgb8, vec![9, 9, 9, 4, 5, 4]).is_grayscale());
         assert!(image(PixelFormat::GrayAlpha8, vec![9, 0]).is_grayscale());
+    }
+
+    #[test]
+    fn compares_pixels_across_layouts() {
+        let gray = image(PixelFormat::Gray8, vec![0, 128]);
+        let rgba = image(PixelFormat::Rgba8, vec![0, 0, 0, 255, 128, 128, 128, 255]);
+        assert!(gray.same_pixels(&rgba));
+        let different = image(PixelFormat::Rgba8, vec![0, 0, 0, 255, 128, 128, 128, 254]);
+        assert!(!gray.same_pixels(&different));
+        assert!(!gray.same_pixels(&image(PixelFormat::Gray8, vec![0])));
     }
 
     #[test]

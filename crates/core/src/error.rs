@@ -44,6 +44,12 @@ pub enum Error {
     },
     /// Memory for the image could not be allocated.
     OutOfMemory,
+    /// A bug in Rupamotion Image, caught by a self-check before producing a
+    /// wrong result. Please report it.
+    Internal {
+        /// Short, static description of the failed check.
+        reason: &'static str,
+    },
 }
 
 /// Which limit was exceeded.
@@ -78,6 +84,9 @@ impl fmt::Display for Error {
                 write!(f, "pixel buffer is {actual} bytes, expected {expected}")
             }
             Self::OutOfMemory => f.write_str("not enough memory for the image"),
+            Self::Internal { reason } => {
+                write!(f, "internal error ({reason}); please report this as a bug")
+            }
         }
     }
 }

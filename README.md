@@ -9,7 +9,7 @@ One Rust core, three ways to use it:
 - **Web app**: drag, drop, done, entirely in your browser
 
 > [!WARNING]
-> Early development. Conversion between BMP, QOI, Netpbm and TGA works today; PNG, JPEG, WebP and compression are being built. Nothing is stable before 1.0.
+> Early development. Lossless PNG optimization and conversion between PNG, BMP, QOI, Netpbm and TGA work today; JPEG, WebP and lossy compression are being built. Nothing is stable before 1.0.
 
 ## Why
 
@@ -22,15 +22,17 @@ One Rust core, three ways to use it:
 ## Quick start
 
 ```sh
-npx @rupamotion/image convert scan.bmp --to qoi
+npx @rupamotion/image optimize *.png --in-place     # smaller, identical pixels
+npx @rupamotion/image convert scan.bmp --to png
 npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
 npx @rupamotion/image formats
 ```
 
 ```js
-import { convert, detectFormat } from "@rupamotion/image";
+import { convert, detectFormat, optimize } from "@rupamotion/image";
 
-const qoi = await convert(bytes, "qoi"); // Uint8Array
+const smaller = await optimize(pngBytes); // same pixels, fewer bytes
+const png = await convert(bmpBytes, "png"); // Uint8Array
 await detectFormat(bytes); // "png", "jpeg", "webp", ... or null
 ```
 
@@ -43,13 +45,16 @@ rupamotion-image = "0.0"
 
 | Format                             |    Detect    |        Read        |  Write  |
 | ---------------------------------- | :----------: | :----------------: | :-----: |
+| PNG (lossless optimizer)           |      ✅      |         ✅         |   ✅    |
 | BMP, QOI, Netpbm (PBM/PGM/PPM/PAM) |      ✅      |         ✅         |   ✅    |
 | TGA                                | by extension |         ✅         |   ✅    |
-| PNG, JPEG, WebP, GIF               |      ✅      |      planned       | planned |
+| JPEG, WebP, GIF                    |      ✅      |      planned       | planned |
 | ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |  later  |
 | HEIF/HEIC                          |      ✅      | under legal review |   no    |
 
-Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. Netpbm keeps 16-bit samples; the other formats store 8 bits.
+Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. PNG goes further: palettes, 1/2/4-bit depths, color-key transparency, several filter strategies, and our own DEFLATE encoder with near-optimal parsing. PNG and Netpbm keep 16-bit samples; the other formats store 8 bits.
+
+PNG optimization is within a few percent of oxipng and sometimes smaller: see [benches/README.md](benches/README.md) for numbers and how to reproduce them.
 
 Decoders are checked against ffmpeg, an independent implementation, on fixtures it writes, and ffmpeg must read our files back pixel for pixel. Encoders and optimizers are written in-house, since they decide quality and size. Complex decoders use well-tested, fuzzed Rust crates. [docs/architecture.md](docs/architecture.md#key-decisions) explains why.
 

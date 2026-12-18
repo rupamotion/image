@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // Self-reference through package.json "exports", like a real consumer.
-import { convert, detectFormat, formats, version } from "@rupamotion/image";
+import { convert, detectFormat, formats, optimize, version } from "@rupamotion/image";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -32,11 +32,24 @@ test("converts between formats and back", async () => {
 });
 
 test("rejects unsupported and damaged input with an Error", async () => {
-  await assert.rejects(convert(IMAGE, "png"), /writing PNG is not supported/);
-  await assert.rejects(convert(PNG, "qoi"), /reading PNG is not supported/);
+  await assert.rejects(convert(IMAGE, "jpeg"), /writing JPEG is not supported/);
+  await assert.rejects(
+    convert(new Uint8Array([0xff, 0xd8, 0xff]), "qoi"),
+    /reading JPEG is not supported/,
+  );
   await assert.rejects(convert(new Uint8Array([1, 2, 3]), "qoi"), /unknown image format/);
   await assert.rejects(convert(PPM, "qoi"), Error);
   await assert.rejects(convert(IMAGE, "nope"), /unknown format/);
+});
+
+test("writes and optimizes PNG losslessly", async () => {
+  const png = await convert(IMAGE, "png", { effort: "max" });
+  assert.equal(await detectFormat(png), "png");
+  const again = await optimize(png);
+  assert.ok(again.length <= png.length);
+  assert.deepEqual(await convert(again, "pnm"), IMAGE);
+  await assert.rejects(optimize(IMAGE), /optimizing Netpbm is not supported yet/);
+  await assert.rejects(optimize(png, { effort: "extreme" }), /unknown effort/);
 });
 
 test("lists formats with capabilities", async () => {
@@ -49,8 +62,10 @@ test("lists formats with capabilities", async () => {
     extensions: ["qoi"],
     decode: true,
     encode: true,
+    optimize: false,
   });
-  assert.equal(list.find((f) => f.id === "png").encode, false);
+  assert.equal(list.find((f) => f.id === "png").optimize, true);
+  assert.equal(list.find((f) => f.id === "jpeg").encode, false);
   list.length = 0; // callers get a copy
   assert.ok((await formats()).length > 0);
 });

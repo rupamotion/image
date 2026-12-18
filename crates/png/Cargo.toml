@@ -1,13 +1,21 @@
 [package]
 name = "rupamotion-image-png"
-description = "PNG encoder and lossless optimizer for Rupamotion Image."
+description = "PNG encoder and lossless optimizer for Rupamotion Image, with its own DEFLATE encoder."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["image", "compression", "codec"]
-categories = ["multimedia::images"]
+keywords = ["image", "png", "optimizer", "deflate", "compression"]
+categories = ["multimedia::images", "compression"]
+
+[dependencies]
+png.workspace = true
+rupamotion-image-core.workspace = true
+
+[dev-dependencies]
+# An independent DEFLATE decoder to check our encoder against.
+miniz_oxide = "0.8"
 
 [lints]
 workspace = true

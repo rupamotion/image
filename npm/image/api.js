@@ -4,6 +4,7 @@ import initWasm, {
   convert as wasmConvert,
   detectFormat as wasmDetectFormat,
   formatsJson as wasmFormatsJson,
+  optimize as wasmOptimize,
   version as wasmVersion,
 } from "./wasm/image.js";
 
@@ -35,7 +36,20 @@ export function createApi(loadModule) {
     },
     async convert(bytes, to, options = {}) {
       await load();
-      return wasmConvert(toBytes(bytes), to, options.from ?? undefined);
+      return wasmConvert(
+        toBytes(bytes),
+        to,
+        options.from ?? undefined,
+        options.effort ?? undefined,
+      );
+    },
+    async optimize(bytes, options = {}) {
+      await load();
+      return wasmOptimize(
+        toBytes(bytes),
+        options.effort ?? undefined,
+        options.keepMetadata ?? false,
+      );
     },
     async formats() {
       await load();

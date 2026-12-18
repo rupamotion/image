@@ -1,0 +1,355 @@
+//! PNG encoding: tries lossless layouts and filter strategies, keeps the
+//! smallest, and checks the result decodes to exactly the input pixels.
+
+use rupamotion_image_core::{Effort, Error, Image, Limits, Result};
+
+use crate::chunk::{Chunk, SIGNATURE, write_chunk};
+use crate::deflate::{self, Estimator, Level};
+use crate::filter::{AllFilters, Strategy};
+use crate::reduce::{self, Allowed, ColorType, Plan};
+use crate::{decode, filter, parallel};
+
+/// PNG encoding and optimization settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Options {
+    /// How hard to search for the smallest file.
+    pub effort: Effort,
+    /// Keep text, time, Exif and unknown safe-to-copy chunks when optimizing.
+    /// Color and resolution chunks are always kept.
+    pub keep_metadata: bool,
+}
+
+impl Options {
+    /// Options with the given effort and metadata stripped.
+    #[must_use]
+    pub const fn with_effort(effort: Effort) -> Self {
+        Self { effort, keep_metadata: false }
+    }
+}
+
+/// Chunks that must come before `PLTE` (and so before `IDAT`).
+const BEFORE_PLTE: [&[u8; 4]; 7] = [b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"cICP", b"mDCV", b"cLLI"];
+
+/// Encodes an image as the smallest PNG this crate can find for it. Lossless
+/// for 8- and 16-bit images; float samples are stored as 16-bit.
+///
+/// # Errors
+///
+/// [`Error::Unrepresentable`] for images PNG cannot hold, [`Error::OutOfMemory`],
+/// or [`Error::Internal`] if the self-check finds the output does not decode
+/// to the input pixels.
+pub fn encode(image: &Image, options: &Options) -> Result<Vec<u8>> {
+    encode_with(image, *options, &[], Allowed::ANY)
+}
+
+/// Encodes with extra chunks copied in, limited to `allowed` color types.
+pub(crate) fn encode_with(
+    image: &Image,
+    options: Options,
+    extra: &[Chunk<'_>],
+    allowed: Allowed,
+) -> Result<Vec<u8>> {
+    let analysis = reduce::analyze(image)?;
+    let plans = reduce::plans(&analysis, options.effort, allowed);
+    // Trials are ranked by a light optimal parse, which orders filter choices
+    // the way the final compression will; lazy matching often does not.
+    let search = match options.effort {
+        Effort::Fast => {
+            Search { level: Level::Default, finalists: 1, estimator: &Estimator::QUICK }
+        }
+        Effort::Default => {
+            Search { level: Level::Best, finalists: 1, estimator: &Estimator::QUICK }
+        }
+        _ => Search { level: Level::Exhaustive, finalists: 3, estimator: &Estimator::THOROUGH },
+    };
+
+    let layouts = Layouts::new(image, &analysis, plans)?;
+    // Every (plan, filter strategy) pair to try.
+    let trials: Vec<(usize, Strategy)> = layouts
+        .plans
+        .iter()
+        .enumerate()
+        .flat_map(|(index, plan)| {
+            let simple = plan.color == ColorType::Indexed || plan.depth < 8;
+            filter::strategies(simple, options.effort).into_iter().map(move |s| (index, s))
+        })
+        .collect();
+    let ranked = if trials.len() <= search.finalists {
+        (0..trials.len()).collect()
+    } else {
+        layouts.rank(&trials, &search)?
+    };
+    let finals = parallel::map(&ranked, |&i| {
+        let trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
+        Ok((deflate::zlib(&layouts.stream(*trial, None)?, search.level)?, trial.0))
+    });
+    let (idat, index) = finals
+        .into_iter()
+        .collect::<Result<Vec<(Vec<u8>, usize)>>>()?
+        .into_iter()
+        .min_by_key(|(compressed, index)| compressed.len().saturating_add(layouts.overhead(*index)))
+        .ok_or(Error::Internal { reason: "no PNG layout was tried" })?;
+    let plan = layouts.plans.get(index).ok_or(Error::Internal { reason: "PNG plan index" })?;
+    let png = assemble(plan, image.width(), image.height(), extra, &idat)?;
+
+    // Self-check through an independent decoder: never return a wrong image.
+    let decoded = decode::decode(&png, &Limits::UNLIMITED)?;
+    if !decoded.same_pixels(&analysis.canonical) {
+        return Err(Error::Internal { reason: "PNG output does not match the input pixels" });
+    }
+    Ok(png)
+}
+
+/// The candidate layouts with their scanlines, filtered five ways when that fits in memory.
+struct Layouts {
+    plans: Vec<Plan>,
+    raws: Vec<Vec<u8>>,
+    row_lens: Vec<usize>,
+    /// Every row of every layout under each filter type: strategies then only
+    /// choose a filter per row instead of filtering again.
+    filtered: Option<Vec<AllFilters>>,
+}
+
+impl Layouts {
+    fn new(image: &Image, analysis: &reduce::Analysis, plans: Vec<Plan>) -> Result<Self> {
+        let raws = plans
+            .iter()
+            .map(|plan| reduce::scanlines(plan, analysis))
+            .collect::<Result<Vec<_>>>()?;
+        let row_lens =
+            plans.iter().map(|plan| plan.row_len(image.width())).collect::<Result<Vec<_>>>()?;
+        let total: usize = raws.iter().map(Vec::len).sum();
+        let filtered = if total.saturating_mul(5) <= CACHE_BUDGET {
+            let indices: Vec<usize> = (0..plans.len()).collect();
+            let all = parallel::map(&indices, |&i| {
+                let (plan, (raw, &row_len)) = plans
+                    .get(i)
+                    .zip(raws.get(i).zip(row_lens.get(i)))
+                    .ok_or(Error::Internal { reason: "PNG plan index" })?;
+                AllFilters::new(raw, row_len, plan.filter_distance())
+            });
+            Some(all.into_iter().collect::<Result<_>>()?)
+        } else {
+            None
+        };
+        Ok(Self { plans, raws, row_lens, filtered })
+    }
+
+    fn overhead(&self, index: usize) -> usize {
+        self.plans.get(index).map_or(0, Plan::chunk_overhead)
+    }
+
+    /// Filters a layout's scanlines from scratch with `strategy`.
+    fn apply(&self, index: usize, strategy: Strategy) -> Result<Vec<u8>> {
+        let (plan, (raw, &row_len)) = self
+            .plans
+            .get(index)
+            .zip(self.raws.get(index).zip(self.row_lens.get(index)))
+            .ok_or(Error::Internal { reason: "PNG plan index" })?;
+        filter::apply(raw, row_len, plan.filter_distance(), strategy)
+    }
+
+    /// What identifies a trial's filtered stream: its per-row filter choices,
+    /// or a hash of the stream.
+    fn identify(&self, (index, strategy): (usize, Strategy)) -> Result<Key> {
+        match self.filtered.as_ref().and_then(|all| all.get(index)) {
+            Some(all) => all.choose(strategy).map(Key::Choices),
+            None => Ok(Key::Digest(digest(&self.apply(index, strategy)?))),
+        }
+    }
+
+    /// A trial's filtered stream, reusing its filter choices when known.
+    fn stream(&self, (index, strategy): (usize, Strategy), key: Option<&Key>) -> Result<Vec<u8>> {
+        match (self.filtered.as_ref().and_then(|all| all.get(index)), key) {
+            (Some(all), Some(Key::Choices(choices))) => all.assemble(choices),
+            (Some(all), _) => all.assemble(&all.choose(strategy)?),
+            (None, _) => self.apply(index, strategy),
+        }
+    }
+
+    /// Estimated sizes of the given trials, as (size, trial index), skipping
+    /// trials whose filtered stream repeats one already estimated.
+    fn estimate(
+        &self,
+        trials: &[(usize, Strategy)],
+        which: &[usize],
+        search: &Search,
+    ) -> Result<Vec<(usize, usize)>> {
+        let keys = parallel::map(which, |&i| {
+            let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
+            self.identify(trial)
+        });
+        let keys: Vec<Key> = keys.into_iter().collect::<Result<_>>()?;
+        // Strategies often choose the same filters: estimate each distinct stream once.
+        let mut seen = std::collections::HashSet::new();
+        let distinct: Vec<(usize, &Key)> = which
+            .iter()
+            .zip(&keys)
+            .filter(|&(&i, key)| seen.insert((trials.get(i).map(|t| t.0), key)))
+            .map(|(&i, key)| (i, key))
+            .collect();
+        let streams = parallel::map(&distinct, |&(i, key)| {
+            let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
+            self.stream(trial, Some(key))
+        });
+        let streams = streams.into_iter().collect::<Result<Vec<_>>>()?;
+        let inputs: Vec<&[u8]> = streams.iter().map(Vec::as_slice).collect();
+        // Sizes include the palette chunks, so layouts compare by total file size.
+        Ok(deflate::estimate_all(&inputs, search.estimator)
+            .into_iter()
+            .zip(&distinct)
+            .map(|(size, &(i, _))| {
+                (size.saturating_add(self.overhead(trials.get(i).map_or(0, |t| t.0))), i)
+            })
+            .collect())
+    }
+
+    /// Ranks the trials with a sampled light optimal parse, which orders
+    /// filter choices the way the final compression will (lazy matching often
+    /// does not), and returns the best trial of each layout, up to
+    /// `search.finalists`.
+    fn rank(&self, trials: &[(usize, Strategy)], search: &Search) -> Result<Vec<usize>> {
+        // Layouts first: one MinSum trial each. A layout far behind the best
+        // (8-bit gray against a 1-bit palette, say) is not worth all its filters.
+        let representatives: Vec<usize> = (0..self.plans.len())
+            .filter_map(|plan| {
+                let of_plan = |&i: &usize| trials.get(i).is_some_and(|t| t.0 == plan);
+                let all: Vec<usize> = (0..trials.len()).filter(of_plan).collect();
+                all.iter()
+                    .copied()
+                    .find(|&i| trials.get(i).is_some_and(|t| t.1 == Strategy::MinSum))
+                    .or_else(|| all.first().copied())
+            })
+            .collect();
+        let mut sizes = vec![None; trials.len()];
+        if representatives.len() > 1 {
+            for (size, i) in self.estimate(trials, &representatives, search)? {
+                if let Some(slot) = sizes.get_mut(i) {
+                    *slot = Some(size);
+                }
+            }
+        }
+        let best = sizes.iter().flatten().copied().min().unwrap_or(usize::MAX);
+        let contender = |plan: usize| {
+            representatives.iter().all(|&i| {
+                trials.get(i).is_none_or(|t| t.0 != plan)
+                    || sizes
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .is_none_or(|size| size <= best.saturating_add(best / 4))
+            })
+        };
+        let remaining: Vec<usize> = (0..trials.len())
+            .filter(|&i| sizes.get(i).copied().flatten().is_none())
+            .filter(|&i| trials.get(i).is_some_and(|t| contender(t.0)))
+            .collect();
+        let mut order: Vec<(usize, usize)> =
+            sizes.iter().enumerate().filter_map(|(i, size)| size.map(|size| (size, i))).collect();
+        order.extend(self.estimate(trials, &remaining, search)?);
+        order.sort_unstable();
+        // The best trial of each layout: a layout that loses the quick round
+        // (gray against a palette, say) can still win the final compression.
+        // Layouts within `TIE` of the best are too close for the estimate to
+        // call, so they get the final compression as well.
+        let mut seen_plans = Vec::new();
+        let leaders: Vec<(usize, usize)> = order
+            .into_iter()
+            .filter(|&(_, i)| {
+                let plan = trials.get(i).map(|trial| trial.0);
+                let first = !seen_plans.contains(&plan);
+                seen_plans.push(plan);
+                first
+            })
+            .collect();
+        let best = leaders.first().map_or(0, |&(size, _)| size);
+        let tie = best.saturating_add(best / TIE);
+        Ok(leaders
+            .iter()
+            .enumerate()
+            .filter(|&(rank, &(size, _))| rank < search.finalists || size <= tie)
+            .take(search.finalists.max(MAX_TIED))
+            .map(|(_, &(_, i))| i)
+            .collect())
+    }
+}
+
+/// How hard to search: the final compression level, how many trials get it,
+/// and how trials are ranked.
+struct Search {
+    level: Level,
+    finalists: usize,
+    estimator: &'static Estimator,
+}
+
+/// A fast 64-bit hash, to recognize identical filtered streams.
+fn digest(bytes: &[u8]) -> u64 {
+    let (words, tail) = bytes.as_chunks::<8>();
+    let mix = |hash: u64, value: u64| (hash ^ value).wrapping_mul(0x0100_0000_01B3).rotate_left(29);
+    let hash =
+        words.iter().fold(0xCBF2_9CE4_8422_2325, |hash, w| mix(hash, u64::from_le_bytes(*w)));
+    tail.iter().fold(hash, |hash, &b| mix(hash, u64::from(b)))
+}
+
+/// Layouts estimated within 1/`TIE` of the best layout get the final
+/// compression too.
+const TIE: usize = 100;
+/// Most layouts compressed in full when estimates tie.
+const MAX_TIED: usize = 3;
+
+/// What identifies a trial's filtered stream.
+#[derive(PartialEq, Eq, Hash)]
+enum Key {
+    Choices(Vec<u8>),
+    Digest(u64),
+}
+
+/// Most bytes of precomputed filtered rows kept in memory.
+const CACHE_BUDGET: usize = 256 << 20;
+
+fn assemble(
+    plan: &Plan,
+    width: u32,
+    height: u32,
+    extra: &[Chunk<'_>],
+    idat: &[u8],
+) -> Result<Vec<u8>> {
+    let extra_len: usize = extra.iter().map(|c| c.data.len().saturating_add(12)).sum();
+    let mut out = rupamotion_image_core::buffer::try_with_capacity(
+        idat.len().saturating_add(extra_len).saturating_add(1024),
+    )?;
+    out.extend_from_slice(&SIGNATURE);
+
+    let mut ihdr = [0_u8; 13];
+    for (dst, src) in
+        ihdr.iter_mut().zip(width.to_be_bytes().into_iter().chain(height.to_be_bytes()))
+    {
+        *dst = src;
+    }
+    // Depth, color type; compression, filter and interlace methods stay 0.
+    if let Some(fields) = ihdr.get_mut(8..10) {
+        fields.copy_from_slice(&[plan.depth, plan.color as u8]);
+    }
+    write_chunk(&mut out, *b"IHDR", &ihdr)?;
+
+    let (early, late): (Vec<&Chunk<'_>>, Vec<&Chunk<'_>>) =
+        extra.iter().partition(|c| BEFORE_PLTE.contains(&&c.kind));
+    for chunk in early {
+        write_chunk(&mut out, chunk.kind, chunk.data)?;
+    }
+    if let Some(plte) = plan.plte() {
+        write_chunk(&mut out, *b"PLTE", &plte)?;
+    }
+    if let Some(trns) = plan.trns() {
+        write_chunk(&mut out, *b"tRNS", &trns)?;
+    }
+    for chunk in late {
+        write_chunk(&mut out, chunk.kind, chunk.data)?;
+    }
+    for part in idat.chunks(0x7FFF_FFFF) {
+        write_chunk(&mut out, *b"IDAT", part)?;
+    }
+    write_chunk(&mut out, *b"IEND", &[])?;
+    Ok(out)
+}

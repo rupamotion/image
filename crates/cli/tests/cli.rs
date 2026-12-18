@@ -1,6 +1,10 @@
 //! End-to-end tests that run the real `rupa-image` binary.
 
-#![allow(clippy::unwrap_used, reason = "test helpers should fail loudly")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    reason = "test helpers should fail loudly"
+)]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -169,4 +173,107 @@ fn reports_unreadable_input_without_writing() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("bad.bmp"));
     assert!(!std::path::Path::new(&dir.path("bad.qoi")).exists());
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 0 { crc >> 1 } else { 0xEDB8_8320 ^ (crc >> 1) };
+        }
+    }
+    !crc
+}
+
+/// A deliberately wasteful PNG: 32x32 RGB of one color, stored without
+/// compression, plus a text chunk.
+fn bloated_png() -> Vec<u8> {
+    let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+        out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc32(&body).to_be_bytes());
+    };
+    let mut raw = Vec::new();
+    for _ in 0..32 {
+        raw.push(0); // filter: none
+        raw.extend([200, 100, 50].repeat(32));
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for &x in &raw {
+        a = (a + u32::from(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let len = u16::try_from(raw.len()).unwrap();
+    let mut zlib = vec![0x78, 0x01, 0x01];
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut png, b"IHDR", &[0, 0, 0, 32, 0, 0, 0, 32, 8, 2, 0, 0, 0]);
+    chunk(&mut png, b"tEXt", b"Comment\0made by a test");
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+#[test]
+fn optimizes_png_in_place_and_reports_when_already_optimal() {
+    let dir = TempDir::new("optimize");
+    let original = bloated_png();
+    std::fs::write(dir.path("big.png"), &original).unwrap();
+
+    let output = rupa_image(&["optimize", &dir.path("big.png"), "--in-place", "--json"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout(&output).contains("\"unchanged\":false"), "{}", stdout(&output));
+    let optimized = std::fs::read(dir.path("big.png")).unwrap();
+    assert!(optimized.len() * 10 < original.len(), "{} vs {}", optimized.len(), original.len());
+    assert!(!optimized.windows(4).any(|w| w == b"tEXt"), "metadata is stripped by default");
+
+    // A second run finds nothing to gain and leaves the file alone.
+    let output = rupa_image(&["optimize", &dir.path("big.png"), "--in-place"]);
+    assert!(output.status.success());
+    assert!(stdout(&output).contains("already optimal"), "{}", stdout(&output));
+    assert_eq!(std::fs::read(dir.path("big.png")).unwrap(), optimized);
+
+    // The pixels are unchanged: both decode to the same PPM.
+    std::fs::write(dir.path("original.png"), &original).unwrap();
+    for name in ["original", "big"] {
+        let ppm = dir.path(&format!("{name}.ppm"));
+        let output = rupa_image(&["convert", &dir.path(&format!("{name}.png")), "-o", &ppm]);
+        assert!(output.status.success());
+    }
+    assert_eq!(
+        std::fs::read(dir.path("original.ppm")).unwrap(),
+        std::fs::read(dir.path("big.ppm")).unwrap()
+    );
+}
+
+#[test]
+fn optimize_keeps_metadata_on_request_and_writes_elsewhere() {
+    let dir = TempDir::new("optimize-dir");
+    std::fs::write(dir.path("in.png"), bloated_png()).unwrap();
+    let output = rupa_image(&[
+        "optimize",
+        &dir.path("in.png"),
+        "-d",
+        &dir.path("out"),
+        "--keep-metadata",
+        "-e",
+        "fast",
+    ]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let optimized = std::fs::read(dir.path("out/in.png")).unwrap();
+    assert!(optimized.windows(4).any(|w| w == b"tEXt"));
+    assert_eq!(std::fs::read(dir.path("in.png")).unwrap(), bloated_png(), "input untouched");
+
+    // Optimizing a format without an optimizer is an error, not a silent copy.
+    std::fs::write(dir.path("x.ppm"), PPM).unwrap();
+    let output = rupa_image(&["optimize", &dir.path("x.ppm"), "--in-place"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not supported yet"));
 }

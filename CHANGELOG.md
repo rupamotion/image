@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Lossless PNG optimizer: `rupa-image optimize`, `optimize()` in `@rupamotion/image`, and PNG to PNG in the web app. Pixels are kept exactly and verified by decoding every result; color profile, gamma and resolution chunks are kept, metadata is stripped unless `--keep-metadata`; output is never larger than the input.
+- PNG encoder with lossless reductions (gray at 1/2/4/8/16 bits, palettes ordered for compression, `tRNS` color keys, alpha only when used), seven filter strategies tried in parallel, and effort levels `fast`, `default` and `max`.
+- In-house DEFLATE/zlib encoder: lazy matching, and near-optimal parsing with a binary-tree match finder (4-byte hash tree plus a 3-byte table) and an iterated bit-cost model; optimal length-limited Huffman codes (package-merge); top-down block splitting and cross-chunk merging by Huffman cost. Large inputs are parsed in chunks on all cores, each primed with the window before it, with output independent of the thread count.
+- PNG filter strategies Bigrams, BigEnt and Brute in addition to MinSum, Entropy and the five fixed filters. Each layout is filtered five ways once and strategies only choose per row; Brute scores rows by matching its context once per row. Candidates are ranked by a sampled light optimal parse (which orders them as the final compression does), layouts far behind the best are dropped after one trial, identical filtered streams are estimated once, and the best candidate per layout gets the final compression.
+- Each layout's five filter types are computed on separate cores.
+- Near-optimal parsing searches 256 tree nodes per position at both PNG efforts, with up to five cost-model passes. Size estimates scale only the coded data and count one block header, and layouts whose estimates tie within 1 % all get the final compression.
+- Parallel work without dependencies: nested work shares one thread budget across all cores and picks up cores as they free up. The parser's cost relaxation is written to compile to SIMD, and cost-model passes stop once they stop improving.
+- PNG decoding through the `png` crate. Animated PNGs are refused by the optimizer rather than flattened.
+- `--effort` for `convert` and `optimize`; `can_optimize`, `encode_with` and `optimize` in the Rust API.
+- 17 PNG fixtures (ffmpeg plus hand-made interlaced, 2/4-bit and `tRNS` cases), PNG in the interop and mutation tests, and fuzz targets for PNG decoding, optimization and DEFLATE round trips.
+- `benches/png.sh`: reproducible comparison with oxipng.
 - Read and write BMP (1/2/4/8-bit palettes, 16/24/32-bit, bit fields, RLE4/RLE8), QOI, Netpbm (PBM, PGM, PPM plain and raw, PAM, 16-bit) and TGA (true-color, gray, color-mapped, RLE). Written in-house, no dependencies.
 - `rupa-image convert` with `--to`, `-o`, `--out-dir`, `--from`, `--force` and `--json`. Outputs are written atomically and never overwrite the input.
 - `rupa-image formats` shows what can be read and written.

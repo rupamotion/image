@@ -4,25 +4,25 @@
 //! codec per Cargo feature, so a build only carries the formats it needs:
 //!
 //! ```toml
-//! rupamotion-image = { version = "0.0", default-features = false, features = ["basic"] }
+//! rupamotion-image = { version = "0.0", default-features = false, features = ["png"] }
 //! ```
 //!
 //! ```
 //! use rupamotion_image::{Format, Limits, convert};
 //!
 //! let netpbm = b"P6 1 1 255\n\xff\x80\x00";
-//! let qoi = convert(netpbm, Format::Qoi, &Limits::default())?;
-//! assert!(qoi.starts_with(b"qoif"));
+//! let png = convert(netpbm, Format::Png, &Limits::default())?;
+//! assert!(png.starts_with(b"\x89PNG"));
 //! # Ok::<(), rupamotion_image::Error>(())
 //! ```
 //!
 //! Everything runs in memory. Nothing is written to disk or sent over the network.
 //!
-//! The API is unstable until 1.0. BMP, QOI, Netpbm and TGA can be read and
-//! written; other formats are only detected so far.
+//! The API is unstable until 1.0. PNG, BMP, QOI, Netpbm and TGA can be read and
+//! written, and PNG can be optimized losslessly; other formats are only detected so far.
 
 pub use rupamotion_image_core::{
-    Decoder, Encoder, Error, Format, Image, LimitKind, Limits, PixelFormat, Reader, Result,
+    Decoder, Effort, Encoder, Error, Format, Image, LimitKind, Limits, PixelFormat, Reader, Result,
 };
 
 // Codec crates are linked per feature; formats without a codec yet only link the stub.
@@ -33,12 +33,31 @@ use rupamotion_image_gif as _;
 #[cfg(feature = "jpeg")]
 use rupamotion_image_jpeg as _;
 #[cfg(feature = "png")]
-use rupamotion_image_png as _;
+use rupamotion_image_png as png;
 #[cfg(feature = "webp")]
 use rupamotion_image_webp as _;
 
 /// Version of this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Settings for [`encode_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct EncodeOptions {
+    /// How hard to search for a small file. Formats without choices ignore it.
+    pub effort: Effort,
+}
+
+/// Settings for [`optimize`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct OptimizeOptions {
+    /// How hard to search for a small file.
+    pub effort: Effort,
+    /// Keep text, time and Exif metadata. Chunks that change how the image
+    /// looks, such as color profiles, are always kept.
+    pub keep_metadata: bool,
+}
 
 /// Detects the format of an encoded image from its first bytes.
 ///
@@ -53,18 +72,31 @@ pub fn detect_format(bytes: &[u8]) -> Option<Format> {
     Format::detect(bytes)
 }
 
+const fn basic_format(format: Format) -> bool {
+    matches!(format, Format::Bmp | Format::Qoi | Format::Pnm | Format::Tga)
+        && cfg!(feature = "basic")
+}
+
+const fn png_format(format: Format) -> bool {
+    matches!(format, Format::Png) && cfg!(feature = "png")
+}
+
 /// Whether this build can read `format`.
 #[must_use]
 pub const fn can_decode(format: Format) -> bool {
-    matches!(format, Format::Bmp | Format::Qoi | Format::Pnm | Format::Tga)
-        && cfg!(feature = "basic")
+    basic_format(format) || png_format(format)
 }
 
 /// Whether this build can write `format`.
 #[must_use]
 pub const fn can_encode(format: Format) -> bool {
-    matches!(format, Format::Bmp | Format::Qoi | Format::Pnm | Format::Tga)
-        && cfg!(feature = "basic")
+    basic_format(format) || png_format(format)
+}
+
+/// Whether this build can optimize files of `format` instead of re-encoding them.
+#[must_use]
+pub const fn can_optimize(format: Format) -> bool {
+    png_format(format)
 }
 
 /// Decodes an image, detecting its format from the first bytes.
@@ -96,6 +128,8 @@ pub fn decode_as(bytes: &[u8], format: Format, limits: &Limits) -> Result<Image>
         Format::Pnm => basic::pnm::decode(bytes, limits),
         #[cfg(feature = "basic")]
         Format::Tga => basic::tga::decode(bytes, limits),
+        #[cfg(feature = "png")]
+        Format::Png => png::decode(bytes, limits),
         _ => {
             let _ = (bytes, limits);
             Err(Error::UnsupportedFormat)
@@ -103,15 +137,25 @@ pub fn decode_as(bytes: &[u8], format: Format, limits: &Limits) -> Result<Image>
     }
 }
 
+/// Encodes an image with default settings. See [`encode_with`].
+///
+/// # Errors
+///
+/// As [`encode_with`].
+pub fn encode(image: &Image, format: Format) -> Result<Vec<u8>> {
+    encode_with(image, format, &EncodeOptions::default())
+}
+
 /// Encodes an image. Each encoder picks the smallest layout that keeps every
-/// pixel: gray when all pixels are gray, alpha only when some pixel uses it.
+/// pixel: gray when all pixels are gray, alpha only when some pixel uses it,
+/// and for PNG also palettes and lower bit depths.
 ///
 /// # Errors
 ///
 /// [`Error::UnsupportedFormat`] if this build cannot write `format`,
 /// [`Error::Unrepresentable`] if the image does not fit the format, or
 /// [`Error::OutOfMemory`].
-pub fn encode(image: &Image, format: Format) -> Result<Vec<u8>> {
+pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Result<Vec<u8>> {
     match format {
         #[cfg(feature = "basic")]
         Format::Bmp => basic::bmp::encode(image),
@@ -121,57 +165,94 @@ pub fn encode(image: &Image, format: Format) -> Result<Vec<u8>> {
         Format::Pnm => basic::pnm::encode(image),
         #[cfg(feature = "basic")]
         Format::Tga => basic::tga::encode(image),
+        #[cfg(feature = "png")]
+        Format::Png => png::encode(image, &png::Options::with_effort(options.effort)),
         _ => {
-            let _ = image;
+            let _ = (image, options);
+            Err(Error::UnsupportedFormat)
+        }
+    }
+}
+
+/// Makes a file smaller without changing a single pixel, detecting its format.
+/// Returns the input unchanged when it cannot be made smaller.
+///
+/// # Errors
+///
+/// [`Error::UnknownFormat`], [`Error::UnsupportedFormat`] if this build cannot
+/// optimize the format, or any decoding or encoding error.
+pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Result<Vec<u8>> {
+    match detect_format(bytes).ok_or(Error::UnknownFormat)? {
+        #[cfg(feature = "png")]
+        Format::Png => {
+            let mut png_options = png::Options::with_effort(options.effort);
+            png_options.keep_metadata = options.keep_metadata;
+            png::optimize(bytes, &png_options, limits)
+        }
+        _ => {
+            let _ = (options, limits);
             Err(Error::UnsupportedFormat)
         }
     }
 }
 
 /// Converts an encoded image to another format, detecting the source format.
+/// Converting a format to itself optimizes it where supported.
 ///
 /// # Errors
 ///
 /// Any error from [`decode`] or [`encode`].
 pub fn convert(bytes: &[u8], to: Format, limits: &Limits) -> Result<Vec<u8>> {
+    if detect_format(bytes) == Some(to) && can_optimize(to) {
+        return optimize(bytes, &OptimizeOptions::default(), limits);
+    }
     encode(&decode(bytes, limits)?, to)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Error, Format, Limits, can_decode, can_encode, convert, decode, decode_as, encode,
+        Error, Format, Limits, OptimizeOptions, can_decode, can_encode, can_optimize, convert,
+        decode, decode_as, encode, optimize,
     };
 
     #[test]
     fn reports_capabilities() {
-        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga] {
+        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png] {
             assert!(can_decode(format) && can_encode(format), "{format:?}");
         }
-        assert!(!can_decode(Format::Png) && !can_encode(Format::Jpeg));
+        assert!(can_optimize(Format::Png) && !can_optimize(Format::Bmp));
+        assert!(!can_decode(Format::Jpeg) && !can_encode(Format::Jpeg));
     }
 
     #[test]
     fn converts_through_every_format() {
         let original = decode(b"P6 2 1 255\n\x01\x02\x03\xfa\xfb\xfc", &Limits::default()).unwrap();
-        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga] {
+        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png] {
             let encoded = encode(&original, format).unwrap();
-            assert_eq!(
-                decode_as(&encoded, format, &Limits::default()).unwrap(),
-                original,
-                "{format:?}"
-            );
+            let decoded = decode_as(&encoded, format, &Limits::default()).unwrap();
+            assert!(decoded.same_pixels(&original), "{format:?}");
         }
+    }
+
+    #[test]
+    fn converting_png_to_png_optimizes() {
+        let image = decode(b"P6 2 1 255\n\x01\x02\x03\xfa\xfb\xfc", &Limits::default()).unwrap();
+        let png = encode(&image, Format::Png).unwrap();
+        let again = convert(&png, Format::Png, &Limits::default()).unwrap();
+        assert!(again.len() <= png.len());
+        assert!(decode(&again, &Limits::default()).unwrap().same_pixels(&image));
     }
 
     #[test]
     fn reports_unknown_and_unsupported() {
         assert_eq!(convert(b"hello", Format::Qoi, &Limits::default()), Err(Error::UnknownFormat));
-        assert_eq!(
-            convert(b"\x89PNG\r\n\x1a\n", Format::Qoi, &Limits::default()),
-            Err(Error::UnsupportedFormat)
-        );
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0];
+        assert_eq!(convert(&jpeg, Format::Qoi, &Limits::default()), Err(Error::UnsupportedFormat));
         let image = decode(b"P5 1 1 255\n\0", &Limits::default()).unwrap();
-        assert_eq!(encode(&image, Format::Png), Err(Error::UnsupportedFormat));
+        assert_eq!(encode(&image, Format::Jpeg), Err(Error::UnsupportedFormat));
+        let bmp = encode(&image, Format::Bmp).unwrap();
+        let options = OptimizeOptions::default();
+        assert_eq!(optimize(&bmp, &options, &Limits::default()), Err(Error::UnsupportedFormat));
     }
 }

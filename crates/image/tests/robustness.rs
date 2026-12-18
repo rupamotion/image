@@ -10,6 +10,7 @@
 //! raise the number of mutations per seed file and `RUPA_SEED` to vary them.
 
 #![allow(
+    clippy::field_reassign_with_default,
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
@@ -21,9 +22,9 @@
 use std::fs;
 use std::path::Path;
 
-use rupamotion_image::{Format, Image, Limits, decode_as, encode};
+use rupamotion_image::{Effort, EncodeOptions, Format, Image, Limits, decode_as, encode_with};
 
-const FORMATS: [Format; 4] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga];
+const FORMATS: [Format; 5] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png];
 
 /// Small limits keep corrupted headers from allocating much.
 fn limits() -> Limits {
@@ -94,7 +95,10 @@ fn mutate(rng: &mut Rng, seed: &[u8]) -> Vec<u8> {
 
 fn assert_round_trips(image: &Image, origin: &str) {
     for format in FORMATS {
-        let encoded = encode(image, format)
+        // Fast keeps thousands of PNG encodes quick; other efforts are tested elsewhere.
+        let mut options = EncodeOptions::default();
+        options.effort = Effort::Fast;
+        let encoded = encode_with(image, format, &options)
             .unwrap_or_else(|e| panic!("{origin}: encoding to {format:?} failed: {e}"));
         let decoded = decode_as(&encoded, format, &Limits::UNLIMITED)
             .unwrap_or_else(|e| panic!("{origin}: decoding our own {format:?} failed: {e}"));

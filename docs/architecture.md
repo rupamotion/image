@@ -25,16 +25,17 @@
 
 ## Crates
 
-| Directory                           | Crate                      | Role                                                                                         |
-| ----------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------- |
-| `crates/core`                       | `rupamotion-image-core`    | Image model, pixel formats, format detection, limits, errors, codec traits. No dependencies. |
-| `crates/image`                      | `rupamotion-image`         | The crate users depend on. Re-exports core; each codec is a Cargo feature.                   |
-| `crates/png`, `jpeg`, `webp`, `gif` | `rupamotion-image-*`       | One codec each. Encoders and optimizers written in-house.                                    |
-| `crates/basic`                      | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                        |
-| `crates/quant`                      | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                              |
-| `crates/metrics`                    | `rupamotion-image-metrics` | Perceptual metrics used to define and test "visually lossless".                              |
-| `crates/cli`                        | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                     |
-| `crates/wasm`                       | not published              | wasm-bindgen layer, packaged into `@rupamotion/image`.                                       |
+| Directory                    | Crate                      | Role                                                                                               |
+| ---------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `crates/core`                | `rupamotion-image-core`    | Image model, pixel formats, format detection, limits, errors, codec traits. No dependencies.       |
+| `crates/image`               | `rupamotion-image`         | The crate users depend on. Re-exports core; each codec is a Cargo feature.                         |
+| `crates/png`                 | `rupamotion-image-png`     | PNG encoder and lossless optimizer, with its own DEFLATE encoder. Decodes through the `png` crate. |
+| `crates/jpeg`, `webp`, `gif` | `rupamotion-image-*`       | One codec each, to come. Encoders and optimizers written in-house.                                 |
+| `crates/basic`               | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                              |
+| `crates/quant`               | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
+| `crates/metrics`             | `rupamotion-image-metrics` | Perceptual metrics used to define and test "visually lossless".                                    |
+| `crates/cli`                 | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
+| `crates/wasm`                | not published              | wasm-bindgen layer, packaged into `@rupamotion/image`.                                             |
 
 ## Processing pipeline
 
@@ -47,13 +48,25 @@
 
 The facade crate's `decode_as` and `encode` dispatch on `Format` to the codec crates enabled as Cargo features; `can_decode` and `can_encode` report what a build supports.
 
+## PNG optimization
+
+1. **Analyze** the pixels once: whether 8 bits suffice, whether the image is gray, whether alpha is absent, a single color key, or needed, and the distinct colors if there are 256 or fewer.
+2. **Plan** lossless layouts: gray at the smallest exact bit depth, palettes (by frequency and by luminance, translucent entries first so `tRNS` stays short), RGB/RGBA, with a `tRNS` color key where it replaces an alpha channel. An ICC profile pins the color class, since a profile describes either gray or RGB data.
+3. **Trial**: each layout is filtered with all five filter types once; strategies then only choose a filter per row: the five fixed filters, minimum sum of absolute differences, minimum entropy, fewest distinct byte pairs (Bigrams), lowest byte-pair entropy (BigEnt), and, at max effort, per-row brute force (the entropy of a greedy parse of the previous rows plus the candidate, with the previous rows matched once per row). Trials with the same per-row choices are estimated once. Each layout is first estimated with one MinSum trial, and layouts more than 25 % behind the best are dropped. The rest are ranked by a light near-optimal parse of evenly spread samples, all samples of all trials sharing the cores: unlike lazy matching, it orders candidates the way the final compression will.
+4. **Final**: the best trial of each of the top layouts (one at default effort, three at max, plus any layout estimated within 1 % of the best) is compressed with near-optimal parsing; sizes include the `PLTE`/`tRNS` chunks. Estimates scale only the coded data of their samples and add one block header, since on very compressible images per-sample headers would outweigh the data.
+5. **Self-check**: the result is decoded by the `png` crate and compared with the input pixels before it is returned. The optimizer returns the input if the result is not smaller.
+
+The DEFLATE encoder (`crates/png/src/deflate.rs`) finds matches with hash chains (fast levels) or a binary tree (optimal levels), then runs a shortest-path search over every literal and match length under a bit-cost model, refined over several passes from the previous pass's statistics until a pass no longer helps. The relaxation over match lengths, the hottest loop, uses unconditional minimum and masked stores so that it compiles to SIMD. Optimal levels parse 128 KiB chunks on all cores (`crates/png/src/parallel.rs` runs work on a shared thread budget, so nested parallel work never oversubscribes the cores and picks up cores other work frees); each chunk's match finder is first primed with the 32 KiB before it, so the result equals a sequential parse and does not depend on the number of threads. The tokens are split into blocks top-down wherever a new Huffman code pays for its header, and neighboring blocks are merged when one code serves both better. Each block is written stored, fixed or dynamic, whichever is smallest, with optimal length-limited Huffman codes from package-merge.
+
 ## Testing
 
 - **Unit tests** in every codec cover each variant, malformed headers, truncation at every byte, and "decompression bomb" headers that must fail before allocating.
-- **Fixtures** (`tests/fixtures`) are written by ffmpeg; our decoder must produce the pixels ffmpeg decodes from the same file.
+- **Fixtures** (`tests/fixtures`) are written by ffmpeg, plus hand-made PNG edge cases; our decoder must produce the pixels ffmpeg decodes from the same file.
 - **Interop** (`crates/image/tests/interop.rs`): ffmpeg must decode our encoders' output to exactly our pixels.
 - **Mutation test** (`crates/image/tests/robustness.rs`): corrupted fixtures must never panic any decoder, and any image a decoder accepts must round trip through every encoder.
-- **cargo-fuzz** (`fuzz/`): the same properties, explored nightly by libFuzzer.
+- **Self-checks**: every PNG the encoder writes is decoded again and compared with its input before it is returned.
+- **cargo-fuzz** (`fuzz/`): the same properties, explored nightly by libFuzzer, plus DEFLATE round trips through an independent decoder.
+- **Benchmarks** (`benches/`): size and speed against reference tools, with every output checked for pixel changes.
 
 ## Design rules
 

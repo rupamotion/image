@@ -9,6 +9,7 @@
 pub mod buffer;
 mod codec;
 mod convert;
+mod effort;
 mod error;
 mod format;
 mod image;
@@ -17,6 +18,7 @@ mod pixel;
 mod reader;
 
 pub use codec::{Decoder, Encoder};
+pub use effort::Effort;
 pub use error::{Error, LimitKind, Result};
 pub use format::Format;
 pub use image::Image;

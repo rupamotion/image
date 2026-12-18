@@ -9,9 +9,11 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rupamotion_image::{Format, VERSION, can_decode, can_encode, detect_format};
+use rupamotion_image::{
+    Effort, Format, VERSION, can_decode, can_encode, can_optimize, detect_format,
+};
 
-use crate::convert::{Job, format_of_path};
+use crate::convert::{Action, Job, format_of_path};
 use crate::output::{format_size, json_string};
 
 const HELP: &str = "\
@@ -21,17 +23,24 @@ Usage:
   rupa-image <command> [options]
 
 Commands:
+  optimize <file>... --in-place     Make PNG files smaller without changing a pixel
+  optimize <file>... -d <dir>       ...writing the results to another directory
   convert <file>... --to <format>   Convert files, writing <name>.<ext> next to each
   convert <file> -o <output>        Convert one file; the format follows the extension
   info <file>...                    Show the format and size of image files
   formats                           List formats and what can be read and written
 
-Convert options:
+Options for optimize and convert:
   -o, --output <file>    Output file (single input only)
-  -t, --to <format>      Output format, such as qoi, bmp, pnm or tga
-  -f, --from <format>    Input format, when it cannot be detected (TGA)
   -d, --out-dir <dir>    Directory for outputs (created if missing)
+  -e, --effort <level>   fast, default or max: how hard to search for a small file
       --force            Overwrite existing output files
+Optimize only:
+      --in-place         Replace each input with its optimized version
+      --keep-metadata    Keep text, time and Exif chunks (color profiles are always kept)
+Convert only:
+  -t, --to <format>      Output format, such as png, qoi, bmp, pnm or tga
+  -f, --from <format>    Input format, when it cannot be detected (TGA)
 
 Options:
   --json           Print JSON instead of text
@@ -53,7 +62,7 @@ enum Command {
     Version,
     Formats { json: bool },
     Info { files: Vec<PathBuf>, json: bool },
-    Convert(Job),
+    Process(Job),
 }
 
 fn main() -> ExitCode {
@@ -85,6 +94,24 @@ fn parse_format(name: &str) -> Result<Format, lexopt::Error> {
     })
 }
 
+fn parse_effort(name: &str) -> Result<Effort, lexopt::Error> {
+    Effort::from_name(name)
+        .ok_or_else(|| format!("unknown effort '{name}'; use fast, default or max").into())
+}
+
+/// Options shared by `convert` and `optimize`.
+#[derive(Default)]
+struct Flags {
+    output: Option<PathBuf>,
+    out_dir: Option<PathBuf>,
+    to: Option<Format>,
+    from: Option<Format>,
+    effort: Option<Effort>,
+    in_place: bool,
+    keep_metadata: bool,
+    force: bool,
+}
+
 fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, lexopt::Error> {
     use lexopt::prelude::*;
 
@@ -92,54 +119,105 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, lexopt::Er
     let mut command: Option<String> = None;
     let mut operands = Vec::new();
     let mut json = false;
-    let mut force = false;
-    let (mut output, mut out_dir, mut to, mut from) = (None, None, None, None);
+    let mut flags = Flags::default();
+    let mut used_flag = None;
 
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help),
             Short('V') | Long("version") => return Ok(Command::Version),
             Long("json") => json = true,
-            Long("force") => force = true,
-            Short('o') | Long("output") => output = Some(PathBuf::from(parser.value()?)),
-            Short('d') | Long("out-dir") => out_dir = Some(PathBuf::from(parser.value()?)),
-            Short('t') | Long("to") => to = Some(parse_format(&parser.value()?.string()?)?),
-            Short('f') | Long("from") => from = Some(parse_format(&parser.value()?.string()?)?),
             Value(value) if command.is_none() => command = Some(value.string()?),
             Value(value) => operands.push(PathBuf::from(value)),
-            _ => return Err(arg.unexpected()),
+            _ => {
+                used_flag = Some(format!("{arg:?}"));
+                match arg {
+                    Long("force") => flags.force = true,
+                    Long("in-place") => flags.in_place = true,
+                    Long("keep-metadata") => flags.keep_metadata = true,
+                    Short('o') | Long("output") => flags.output = Some(parser.value()?.into()),
+                    Short('d') | Long("out-dir") => flags.out_dir = Some(parser.value()?.into()),
+                    Short('t') | Long("to") => {
+                        flags.to = Some(parse_format(&parser.value()?.string()?)?);
+                    }
+                    Short('f') | Long("from") => {
+                        flags.from = Some(parse_format(&parser.value()?.string()?)?);
+                    }
+                    Short('e') | Long("effort") => {
+                        flags.effort = Some(parse_effort(&parser.value()?.string()?)?);
+                    }
+                    _ => return Err(arg.unexpected()),
+                }
+            }
         }
-    }
-
-    let convert_only =
-        output.is_some() || out_dir.is_some() || to.is_some() || from.is_some() || force;
-    if convert_only && command.as_deref() != Some("convert") {
-        return Err("-o, -d, --to, --from and --force only apply to 'convert'".into());
     }
 
     match command.as_deref() {
         None => Ok(Command::Help),
+        Some(name @ ("info" | "formats")) if used_flag.is_some() => {
+            Err(format!("'{name}' only accepts --json").into())
+        }
         Some("info") if operands.is_empty() => Err("'info' needs at least one file".into()),
         Some("info") => Ok(Command::Info { files: operands, json }),
         Some("formats") if !operands.is_empty() => Err("'formats' takes no arguments".into()),
         Some("formats") => Ok(Command::Formats { json }),
-        Some("convert") => {
-            if operands.is_empty() {
-                return Err("'convert' needs at least one file".into());
-            }
-            if output.is_some() && (operands.len() > 1 || out_dir.is_some()) {
-                return Err("-o takes a single input and cannot be combined with --out-dir".into());
-            }
-            let to = to
-                .or_else(|| output.as_deref().and_then(format_of_path))
-                .ok_or("'convert' needs --to <format>, or -o with a known file extension")?;
-            if !can_encode(to) {
-                return Err(format!("writing {} is not supported yet", to.name()).into());
-            }
-            Ok(Command::Convert(Job { inputs: operands, output, out_dir, from, to, force, json }))
-        }
+        Some("convert") => job(operands, flags, json, false),
+        Some("optimize") => job(operands, flags, json, true),
         Some(other) => Err(format!("unknown command '{other}'").into()),
     }
+}
+
+/// Validates the flags of `convert` (`optimizing` false) or `optimize`.
+fn job(
+    inputs: Vec<PathBuf>,
+    flags: Flags,
+    json: bool,
+    optimizing: bool,
+) -> Result<Command, lexopt::Error> {
+    let name = if optimizing { "optimize" } else { "convert" };
+    if inputs.is_empty() {
+        return Err(format!("'{name}' needs at least one file").into());
+    }
+    let targets = [flags.output.is_some(), flags.out_dir.is_some(), flags.in_place];
+    if targets.iter().filter(|&&t| t).count() > 1 {
+        return Err("use only one of -o, --out-dir and --in-place".into());
+    }
+    if flags.output.is_some() && inputs.len() > 1 {
+        return Err("-o takes a single input; use --out-dir for several".into());
+    }
+    let action = if optimizing {
+        if flags.to.is_some() || flags.from.is_some() {
+            return Err("--to and --from only apply to 'convert'".into());
+        }
+        if !targets.contains(&true) {
+            return Err("'optimize' needs --in-place, --out-dir <dir> or -o <file>".into());
+        }
+        Action::Optimize
+    } else {
+        if flags.in_place || flags.keep_metadata {
+            return Err("--in-place and --keep-metadata only apply to 'optimize'".into());
+        }
+        let to = flags
+            .to
+            .or_else(|| flags.output.as_deref().and_then(format_of_path))
+            .ok_or("'convert' needs --to <format>, or -o with a known file extension")?;
+        if !can_encode(to) {
+            return Err(format!("writing {} is not supported yet", to.name()).into());
+        }
+        Action::Convert(to)
+    };
+    Ok(Command::Process(Job {
+        action,
+        inputs,
+        output: flags.output,
+        out_dir: flags.out_dir,
+        in_place: flags.in_place,
+        from: flags.from,
+        effort: flags.effort.unwrap_or_default(),
+        keep_metadata: flags.keep_metadata,
+        force: flags.force,
+        json,
+    }))
 }
 
 fn run(command: &Command, out: &mut impl Write) -> io::Result<ExitCode> {
@@ -148,7 +226,7 @@ fn run(command: &Command, out: &mut impl Write) -> io::Result<ExitCode> {
         Command::Version => writeln!(out, "rupa-image {VERSION}")?,
         Command::Formats { json } => write_formats(out, *json)?,
         Command::Info { files, json } => return write_info(out, files, *json),
-        Command::Convert(job) => return convert::run(job, out),
+        Command::Process(job) => return convert::run(job, out),
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -162,13 +240,14 @@ fn write_formats(out: &mut impl Write, json: bool) -> io::Result<()> {
                 format.extensions().iter().map(|e| json_string(e)).collect();
             write!(
                 out,
-                "{separator}{{\"id\":{},\"name\":{},\"mime\":{},\"extensions\":[{}],\"decode\":{},\"encode\":{}}}",
+                "{separator}{{\"id\":{},\"name\":{},\"mime\":{},\"extensions\":[{}],\"decode\":{},\"encode\":{},\"optimize\":{}}}",
                 json_string(format.id()),
                 json_string(format.name()),
                 json_string(format.mime_type()),
                 extensions.join(","),
                 can_decode(format),
                 can_encode(format),
+                can_optimize(format),
             )?;
         }
         return out.write_all(b"]\n");
@@ -176,17 +255,18 @@ fn write_formats(out: &mut impl Write, json: bool) -> io::Result<()> {
     let mark = |yes: bool| if yes { "yes" } else { "-" };
     writeln!(
         out,
-        "{:<6} {:<8} {:<5} {:<6} {:<24} extensions",
-        "id", "name", "read", "write", "mime"
+        "{:<6} {:<8} {:<5} {:<6} {:<9} {:<24} extensions",
+        "id", "name", "read", "write", "optimize", "mime"
     )?;
     for format in Format::ALL {
         writeln!(
             out,
-            "{:<6} {:<8} {:<5} {:<6} {:<24} {}",
+            "{:<6} {:<8} {:<5} {:<6} {:<9} {:<24} {}",
             format.id(),
             format.name(),
             mark(can_decode(format)),
             mark(can_encode(format)),
+            mark(can_optimize(format)),
             format.mime_type(),
             format.extensions().join(", ")
         )?;
@@ -250,8 +330,8 @@ fn write_info(out: &mut impl Write, files: &[PathBuf], json: bool) -> io::Result
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Job, parse};
-    use rupamotion_image::Format;
+    use super::{Action, Command, Job, parse};
+    use rupamotion_image::{Effort, Format};
     use std::path::PathBuf;
 
     fn args(list: &[&str]) -> Vec<std::ffi::OsString> {
@@ -273,25 +353,47 @@ mod tests {
     }
 
     #[test]
-    fn parses_convert() {
+    fn parses_convert_and_optimize() {
         assert_eq!(
             parse(args(&["convert", "a.bmp", "b.ppm", "--to", "qoi", "-d", "out"])).unwrap(),
-            Command::Convert(Job {
+            Command::Process(Job {
+                action: Action::Convert(Format::Qoi),
                 inputs: vec![PathBuf::from("a.bmp"), PathBuf::from("b.ppm")],
                 output: None,
                 out_dir: Some(PathBuf::from("out")),
+                in_place: false,
                 from: None,
-                to: Format::Qoi,
+                effort: Effort::Default,
+                keep_metadata: false,
                 force: false,
                 json: false,
             })
         );
-        let Command::Convert(job) =
+        let Command::Process(job) =
             parse(args(&["convert", "x", "-o", "y.TGA", "--from", "bmp", "--force"])).unwrap()
         else {
             panic!("expected convert");
         };
-        assert_eq!((job.to, job.from, job.force), (Format::Tga, Some(Format::Bmp), true));
+        assert_eq!(
+            (job.action, job.from, job.force),
+            (Action::Convert(Format::Tga), Some(Format::Bmp), true)
+        );
+        let Command::Process(job) = parse(args(&[
+            "optimize",
+            "a.png",
+            "b.png",
+            "--in-place",
+            "-e",
+            "max",
+            "--keep-metadata",
+        ]))
+        .unwrap() else {
+            panic!("expected optimize");
+        };
+        assert_eq!(
+            (job.action, job.effort, job.in_place, job.keep_metadata),
+            (Action::Optimize, Effort::Max, true, true)
+        );
     }
 
     #[test]
@@ -303,8 +405,13 @@ mod tests {
         assert!(parse(args(&["info", "a.png", "--to", "qoi"])).is_err());
         assert!(parse(args(&["convert", "a.bmp"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "--to", "nope"])).is_err());
-        assert!(parse(args(&["convert", "a.bmp", "--to", "png"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "--to", "jpeg"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "b.bmp", "-o", "c.qoi"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "-o", "c.unknown"])).is_err());
+        assert!(parse(args(&["optimize", "a.png"])).is_err(), "needs a destination");
+        assert!(parse(args(&["optimize", "a.png", "--in-place", "-d", "out"])).is_err());
+        assert!(parse(args(&["optimize", "a.png", "--in-place", "--to", "png"])).is_err());
+        assert!(parse(args(&["convert", "a.png", "--to", "png", "--in-place"])).is_err());
+        assert!(parse(args(&["optimize", "a.png", "--in-place", "-e", "extreme"])).is_err());
     }
 }

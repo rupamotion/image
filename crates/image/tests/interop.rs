@@ -42,6 +42,7 @@ fn extension(format: Format, encoded: &[u8]) -> &'static str {
         (Format::Pnm, _) => "pam",
         (Format::Bmp, _) => "bmp",
         (Format::Qoi, _) => "qoi",
+        (Format::Png, _) => "png",
         _ => "tga",
     }
 }
@@ -73,7 +74,7 @@ fn ffmpeg_reads_our_files_exactly() {
     for (pixel_format, width, height) in cases {
         let source = image(pixel_format, width, height);
         let expected = source.to_pixel_format(PixelFormat::Rgba8, &Limits::default()).unwrap();
-        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga] {
+        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png] {
             let encoded = encode(&source, format).unwrap();
             let path = dir
                 .join(format!("{pixel_format:?}-{width}x{height}.{}", extension(format, &encoded)));
@@ -97,10 +98,12 @@ fn ffmpeg_reads_our_files_exactly() {
         .iter()
         .flat_map(|s| u16::from_ne_bytes(*s).to_le_bytes())
         .collect();
-    let path = dir.join("rgb16.ppm");
-    fs::write(&path, encode(&source, Format::Pnm).unwrap()).unwrap();
-    if ffmpeg_rgba(&path, true) != expected {
-        failures.push(String::from("rgb16.ppm"));
+    for (name, format) in [("rgb16.ppm", Format::Pnm), ("rgb16.png", Format::Png)] {
+        let path = dir.join(name);
+        fs::write(&path, encode(&source, format).unwrap()).unwrap();
+        if ffmpeg_rgba(&path, true) != expected {
+            failures.push(String::from(name));
+        }
     }
 
     let _ = fs::remove_dir_all(&dir);

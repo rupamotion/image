@@ -1,5 +1,12 @@
 <script lang="ts">
-import { convert, detectFormat, type Format, type FormatInfo, formats } from "@rupamotion/image";
+import {
+  convert,
+  detectFormat,
+  type Effort,
+  type Format,
+  type FormatInfo,
+  formats,
+} from "@rupamotion/image";
 
 type Row = {
   id: number;
@@ -11,7 +18,8 @@ type Row = {
 };
 
 let formatList = $state<FormatInfo[]>([]);
-let target = $state<Format>("qoi");
+let target = $state<Format>("png");
+let effort = $state<Effort>("default");
 let rows = $state<Row[]>([]);
 let dragging = $state(false);
 let loadError = $state<string | null>(null);
@@ -60,7 +68,7 @@ async function run(row: Row) {
     row.source = byId(await detectFormat(bytes)) ?? byExtension(row.file.name);
     const format = byId(target);
     if (!format) throw new Error(`unknown output format ${target}`);
-    const encoded = await convert(bytes, target, row.source ? { from: row.source.id } : {});
+    const encoded = await convert(bytes, target, { from: row.source?.id, effort });
     const url = URL.createObjectURL(new Blob([encoded], { type: format.mime }));
     const name = `${stem(row.file.name)}.${format.extensions[0]}`;
     row.output = { url, name, size: encoded.length, format };
@@ -114,14 +122,26 @@ function onDrop(event: DragEvent) {
   </header>
 
   <div class="toolbar">
-    <label>
-      Convert to
-      <select bind:value={target} onchange={retarget} disabled={writable.length === 0}>
-        {#each writable as format (format.id)}
-          <option value={format.id}>{format.name}</option>
-        {/each}
-      </select>
-    </label>
+    <div class="controls">
+      <label>
+        Convert to
+        <select bind:value={target} onchange={retarget} disabled={writable.length === 0}>
+          {#each writable as format (format.id)}
+            <option value={format.id}>{format.name}</option>
+          {/each}
+        </select>
+      </label>
+      {#if target === "png"}
+        <label>
+          Effort
+          <select bind:value={effort} onchange={retarget}>
+            <option value="fast">Fast</option>
+            <option value="default">Default</option>
+            <option value="max">Max</option>
+          </select>
+        </label>
+      {/if}
+    </div>
     {#if rows.length > 0}
       <button type="button" class="link" onclick={clear}>Clear</button>
     {/if}
@@ -178,6 +198,7 @@ function onDrop(event: DragEvent) {
 
   <footer>
     <p>Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage.</p>
+    <p>PNG to PNG is optimized: a smaller file, exactly the same pixels.</p>
     {#if readable}
       <p>Reads and writes {readable}. More formats are coming.</p>
     {/if}
@@ -218,6 +239,12 @@ function onDrop(event: DragEvent) {
     align-items: center;
     justify-content: space-between;
     margin-bottom: 0.75rem;
+  }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
   }
 
   .toolbar label {

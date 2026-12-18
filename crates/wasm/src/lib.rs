@@ -3,7 +3,10 @@
 //! Do not use this crate directly. The `@rupamotion/image` npm package wraps it
 //! with a typed, promise-based API (`npm/image/`).
 
-use rupamotion_image::{Format, Limits, can_decode, can_encode, decode_as, detect_format, encode};
+use rupamotion_image::{
+    Effort, EncodeOptions, Format, Limits, OptimizeOptions, can_decode, can_encode, can_optimize,
+    decode_as, detect_format, encode_with, optimize as optimize_bytes,
+};
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 /// Version of the Rust core inside this WebAssembly module.
@@ -31,13 +34,14 @@ pub fn formats_json() -> String {
             let extensions: Vec<String> =
                 format.extensions().iter().map(|e| format!("\"{e}\"")).collect();
             format!(
-                "{{\"id\":\"{}\",\"name\":\"{}\",\"mime\":\"{}\",\"extensions\":[{}],\"decode\":{},\"encode\":{}}}",
+                "{{\"id\":\"{}\",\"name\":\"{}\",\"mime\":\"{}\",\"extensions\":[{}],\"decode\":{},\"encode\":{},\"optimize\":{}}}",
                 format.id(),
                 format.name(),
                 format.mime_type(),
                 extensions.join(","),
                 can_decode(format),
                 can_encode(format),
+                can_optimize(format),
             )
         })
         .collect();
@@ -50,15 +54,35 @@ fn parse_format(name: &str) -> Result<Format, JsError> {
         .ok_or_else(|| JsError::new(&format!("unknown format '{name}'")))
 }
 
+fn parse_effort(name: Option<&str>) -> Result<Effort, JsError> {
+    name.map_or(Ok(Effort::Default), |name| {
+        Effort::from_name(name).ok_or_else(|| {
+            JsError::new(&format!("unknown effort '{name}'; use fast, default or max"))
+        })
+    })
+}
+
+fn js_error(error: &rupamotion_image::Error) -> JsError {
+    JsError::new(&error.to_string())
+}
+
 /// Converts an encoded image to the format `to`. The source format is detected,
 /// or taken from `from` when given (needed for TGA, which has no signature).
+/// Converting a format to itself optimizes it where supported.
 ///
 /// # Errors
 ///
 /// Throws when a format is unknown or unsupported, or the image cannot be read or written.
 #[wasm_bindgen]
-pub fn convert(bytes: &[u8], to: &str, from: Option<String>) -> Result<Vec<u8>, JsError> {
+#[allow(clippy::needless_pass_by_value, reason = "wasm-bindgen passes owned strings")]
+pub fn convert(
+    bytes: &[u8],
+    to: &str,
+    from: Option<String>,
+    effort: Option<String>,
+) -> Result<Vec<u8>, JsError> {
     let to = parse_format(to)?;
+    let effort = parse_effort(effort.as_deref())?;
     let from = match from {
         Some(name) => parse_format(&name)?,
         None => detect_format(bytes).ok_or_else(|| JsError::new("unknown image format"))?,
@@ -69,7 +93,38 @@ pub fn convert(bytes: &[u8], to: &str, from: Option<String>) -> Result<Vec<u8>, 
     if !can_encode(to) {
         return Err(JsError::new(&format!("writing {} is not supported yet", to.name())));
     }
-    let image =
-        decode_as(bytes, from, &Limits::default()).map_err(|e| JsError::new(&e.to_string()))?;
-    encode(&image, to).map_err(|e| JsError::new(&e.to_string()))
+    if from == to && can_optimize(to) {
+        let mut options = OptimizeOptions::default();
+        options.effort = effort;
+        return optimize_bytes(bytes, &options, &Limits::default()).map_err(|e| js_error(&e));
+    }
+    let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;
+    let mut options = EncodeOptions::default();
+    options.effort = effort;
+    encode_with(&image, to, &options).map_err(|e| js_error(&e))
+}
+
+/// Makes a file smaller without changing a single pixel. Returns the input
+/// unchanged when it cannot be made smaller.
+///
+/// # Errors
+///
+/// Throws when the format cannot be optimized or the file is damaged.
+#[wasm_bindgen]
+#[allow(clippy::needless_pass_by_value, reason = "wasm-bindgen passes owned strings")]
+pub fn optimize(
+    bytes: &[u8],
+    effort: Option<String>,
+    keep_metadata: Option<bool>,
+) -> Result<Vec<u8>, JsError> {
+    let mut options = OptimizeOptions::default();
+    options.effort = parse_effort(effort.as_deref())?;
+    options.keep_metadata = keep_metadata.unwrap_or(false);
+    optimize_bytes(bytes, &options, &Limits::default()).map_err(|error| match error {
+        rupamotion_image::Error::UnsupportedFormat => {
+            let name = detect_format(bytes).map_or("this format", Format::name);
+            JsError::new(&format!("optimizing {name} is not supported yet; PNG is"))
+        }
+        other => js_error(&other),
+    })
 }
