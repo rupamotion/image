@@ -2,10 +2,15 @@
 //!
 //! Do not use this crate directly. The `@rupamotion/image` npm package wraps it
 //! with a typed, promise-based API (`npm/image/`).
+//!
+//! The crate is built once per codec group (Cargo features `basic`, `png`),
+//! so a page loads only the codecs it uses. Every module has the same exports.
+//! Converting between formats of two modules goes through raw pixels:
+//! [`decode_raw`] in one, [`encode_raw`] in the other.
 
 use rupamotion_image::{
-    Effort, EncodeOptions, Format, Limits, OptimizeOptions, can_decode, can_encode, can_optimize,
-    decode_as, detect_format, encode_with, optimize as optimize_bytes,
+    Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, PixelFormat, can_decode,
+    can_encode, can_optimize, decode_as, detect_format, encode_with, optimize as optimize_bytes,
 };
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -22,30 +27,6 @@ pub fn version() -> String {
 #[must_use]
 pub fn detect(bytes: &[u8]) -> Option<String> {
     detect_format(bytes).map(|format| format.id().to_owned())
-}
-
-/// Every known format with what this build can do with it, as JSON.
-#[wasm_bindgen(js_name = formatsJson)]
-#[must_use]
-pub fn formats_json() -> String {
-    let entries: Vec<String> = Format::ALL
-        .into_iter()
-        .map(|format| {
-            let extensions: Vec<String> =
-                format.extensions().iter().map(|e| format!("\"{e}\"")).collect();
-            format!(
-                "{{\"id\":\"{}\",\"name\":\"{}\",\"mime\":\"{}\",\"extensions\":[{}],\"decode\":{},\"encode\":{},\"optimize\":{}}}",
-                format.id(),
-                format.name(),
-                format.mime_type(),
-                extensions.join(","),
-                can_decode(format),
-                can_encode(format),
-                can_optimize(format),
-            )
-        })
-        .collect();
-    format!("[{}]", entries.join(","))
 }
 
 fn parse_format(name: &str) -> Result<Format, JsError> {
@@ -145,4 +126,107 @@ pub fn optimize(
         }
         other => js_error(&other),
     })
+}
+
+/// Raw pixels passed between modules: `RPX1`, width and height (u32, little
+/// endian), a pixel format code, three zero bytes, then the pixels row by row.
+const RAW_MAGIC: [u8; 4] = *b"RPX1";
+const RAW_HEADER: usize = 16;
+/// Pixel formats by their code in raw pixels.
+const PIXEL_FORMATS: [PixelFormat; 10] = [
+    PixelFormat::Gray8,
+    PixelFormat::GrayAlpha8,
+    PixelFormat::Rgb8,
+    PixelFormat::Rgba8,
+    PixelFormat::Gray16,
+    PixelFormat::GrayAlpha16,
+    PixelFormat::Rgb16,
+    PixelFormat::Rgba16,
+    PixelFormat::RgbF32,
+    PixelFormat::RgbaF32,
+];
+
+fn to_raw(image: &Image) -> Result<Vec<u8>, JsError> {
+    let code = PIXEL_FORMATS
+        .iter()
+        .position(|&format| format == image.pixel_format())
+        .and_then(|code| u8::try_from(code).ok())
+        .ok_or_else(|| JsError::new("unsupported pixel format"))?;
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(RAW_HEADER.saturating_add(image.data().len()))
+        .map_err(|_| JsError::new("out of memory"))?;
+    raw.extend_from_slice(&RAW_MAGIC);
+    raw.extend_from_slice(&image.width().to_le_bytes());
+    raw.extend_from_slice(&image.height().to_le_bytes());
+    raw.extend_from_slice(&[code, 0, 0, 0]);
+    raw.extend_from_slice(image.data());
+    Ok(raw)
+}
+
+fn from_raw(raw: &[u8]) -> Result<Image, JsError> {
+    let invalid = || JsError::new("invalid raw pixels");
+    let (header, pixels) = raw.split_at_checked(RAW_HEADER).ok_or_else(invalid)?;
+    let field =
+        |at: usize| -> Option<[u8; 4]> { header.get(at..at.checked_add(4)?)?.try_into().ok() };
+    if field(0) != Some(RAW_MAGIC) {
+        return Err(invalid());
+    }
+    let width = field(4).map(u32::from_le_bytes).ok_or_else(invalid)?;
+    let height = field(8).map(u32::from_le_bytes).ok_or_else(invalid)?;
+    let format = header
+        .get(12)
+        .and_then(|&code| PIXEL_FORMATS.get(usize::from(code)))
+        .copied()
+        .ok_or_else(invalid)?;
+    Image::from_raw(width, height, format, pixels.to_vec(), &Limits::default())
+        .map_err(|e| js_error(&e))
+}
+
+/// Decodes an image of format `from` into raw pixels, for another module to encode.
+///
+/// # Errors
+///
+/// Throws when this module cannot read `from` or the image is damaged.
+#[wasm_bindgen(js_name = decodeRaw)]
+pub fn decode_raw(bytes: &[u8], from: &str) -> Result<Vec<u8>, JsError> {
+    let from = parse_format(from)?;
+    let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;
+    to_raw(&image)
+}
+
+/// Encodes raw pixels from [`decode_raw`] as format `to`.
+///
+/// # Errors
+///
+/// Throws when this module cannot write `to` or the pixels are not raw pixels.
+#[wasm_bindgen(js_name = encodeRaw)]
+#[allow(clippy::needless_pass_by_value, reason = "wasm-bindgen passes owned strings")]
+pub fn encode_raw(
+    raw: &[u8],
+    to: &str,
+    effort: Option<String>,
+    quality: Option<u8>,
+) -> Result<Vec<u8>, JsError> {
+    let to = parse_format(to)?;
+    let mut options = EncodeOptions::default();
+    options.effort = parse_effort(effort.as_deref())?;
+    options.quality = check_quality(quality)?;
+    encode_with(&from_raw(raw)?, to, &options).map_err(|e| js_error(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PIXEL_FORMATS, from_raw, to_raw};
+    use rupamotion_image::{Image, Limits};
+
+    #[test]
+    fn raw_pixels_round_trip_in_every_format() {
+        for format in PIXEL_FORMATS {
+            let len = usize::from(format.bytes_per_pixel()) * 6;
+            let data: Vec<u8> = (0..len).map(|i| u8::try_from(i * 7 % 256).unwrap()).collect();
+            let image = Image::from_raw(3, 2, format, data, &Limits::default()).unwrap();
+            let raw = to_raw(&image).ok().unwrap();
+            assert_eq!(from_raw(&raw).ok().unwrap(), image, "{format:?}");
+        }
+    }
 }

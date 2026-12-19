@@ -127,3 +127,12 @@ test(
     assert.equal(usage.status, 2);
   },
 );
+
+test("converts between formats of different modules", async () => {
+  // PNG and Netpbm live in separate WebAssembly modules: pixels pass between them.
+  const png = await convert(IMAGE, "png");
+  assert.deepEqual(await convert(png, "pnm"), IMAGE);
+  const bmp = await convert(png, "bmp");
+  assert.equal(await detectFormat(bmp), "bmp");
+  assert.deepEqual(await convert(bmp, "png"), await convert(IMAGE, "png"));
+});

@@ -1,8 +1,17 @@
-// Entry point for Node and Bun: reads the module from disk instead of fetching it.
+// Entry point for Node and Bun: reads the modules from disk instead of fetching them.
 import { readFile } from "node:fs/promises";
 import { createApi } from "./api.js";
 
-const api = createApi(() => readFile(new URL("./wasm/image_bg.wasm", import.meta.url)));
+const api = createApi({
+  basic: async () => [
+    await import("./wasm/basic.js"),
+    await readFile(new URL("./wasm/basic_bg.wasm", import.meta.url)),
+  ],
+  png: async () => [
+    await import("./wasm/png.js"),
+    await readFile(new URL("./wasm/png_bg.wasm", import.meta.url)),
+  ],
+});
 
 export const convert = api.convert;
 export const detectFormat = api.detectFormat;

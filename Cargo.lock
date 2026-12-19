@@ -342,6 +342,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "rupamotion-image",
  "serde_json",
 ]
 

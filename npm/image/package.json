@@ -30,8 +30,8 @@
     "api.js",
     "index.d.ts",
     "bin/",
-    "wasm/image.js",
-    "wasm/image_bg.wasm"
+    "wasm/*.js",
+    "wasm/*_bg.wasm"
   ],
   "type": "module",
   "sideEffects": false,

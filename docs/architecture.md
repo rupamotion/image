@@ -17,7 +17,7 @@
                cli (rupa-image)  wasm (wasm-bindgen)
                       │           │
         npm: @rupamotion/image-<platform>     npm/image: @rupamotion/image
-                      │           │              ├─ index.js / node.js  (JS API, loads the WASM)
+                      │           │              ├─ index.js / node.js  (JS API, loads WASM per codec)
                       └─────▶ bin/rupa-image.cjs  └─ bin/rupa-image.cjs  (launches the native binary)
                                                         │
                                                   apps/web (Astro + Svelte)
@@ -35,7 +35,7 @@
 | `crates/quant`               | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
 | `crates/metrics`             | `rupamotion-image-metrics` | Perceptual metrics used to define and test "visually lossless".                                    |
 | `crates/cli`                 | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
-| `crates/wasm`                | not published              | wasm-bindgen layer, packaged into `@rupamotion/image`.                                             |
+| `crates/wasm`                | not published              | wasm-bindgen layer, built once per codec group into the modules of `@rupamotion/image`.            |
 
 ## Processing pipeline
 
@@ -75,12 +75,12 @@ The DEFLATE encoder (`crates/png/src/deflate.rs`) finds matches with hash chains
 - **Errors, never panics.** Malformed input is an `Error`. Clippy denies `unwrap`, indexing and unchecked arithmetic in library code.
 - **No `unsafe`** anywhere in the workspace.
 - **No I/O in the core.** Crates take and return bytes. Files are the CLI's job, and networking is banned (`deny.toml`).
-- **Features cut size.** Each codec is optional, so a WASM build that only needs PNG carries only PNG.
+- **Features cut size.** Each codec is optional, so a WASM build that only needs PNG carries only PNG. The npm package ships one module per codec group (`WASM_MODULES` in `xtask`: `basic` for BMP, QOI, Netpbm and TGA, `png` for PNG) and loads each the first time a format needs it, so a page that only handles PNG never downloads the rest. Every module has the same exports; converting between formats of two modules passes raw pixels from one (`decodeRaw`) to the other (`encodeRaw`). The list of formats and what each supports is generated at build time (`wasm/formats.js`), so it needs no module, and detection runs in the module the first bytes point to.
 - **One version for everything.** Crates and npm packages are released together (`cargo xtask version`).
 
 ## Distribution
 
-- **npm**: `@rupamotion/image` contains the JS API with the WASM module, plus a launcher for the native CLI, which npm installs from one platform package.
+- **npm**: `@rupamotion/image` contains the JS API with the WASM modules, plus a launcher for the native CLI, which npm installs from one platform package.
 - **crates.io**: `rupamotion-image` for libraries, `rupamotion-image-cli` for `cargo install`.
 - **GitHub releases**: CLI archives for every platform, with SHA-256 checksums.
 

@@ -14,7 +14,7 @@ You need:
 ```sh
 pnpm install
 cargo test --workspace         # Rust tests
-cargo xtask wasm               # build the WebAssembly module
+cargo xtask wasm               # build the WebAssembly modules
 pnpm test                      # npm package tests
 pnpm dev                       # web app at http://localhost:4321
 ```

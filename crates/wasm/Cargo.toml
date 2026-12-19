@@ -12,8 +12,15 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# One module per codec group, so pages load only the codecs they use:
+# `cargo xtask wasm` builds this crate once per feature.
+[features]
+default = ["basic", "png"]
+basic = ["rupamotion-image/basic"]
+png = ["rupamotion-image/png"]
+
 [dependencies]
-rupamotion-image.workspace = true
+rupamotion-image = { path = "../image", default-features = false }
 wasm-bindgen.workspace = true
 
 [lints]

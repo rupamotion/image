@@ -1,7 +1,14 @@
-// Entry point for browsers, bundlers, Deno and edge runtimes.
+// Entry point for browsers, bundlers, Deno and edge runtimes. Each module is
+// listed literally, so bundlers find and copy the files.
 import { createApi } from "./api.js";
 
-const api = createApi(async () => new URL("./wasm/image_bg.wasm", import.meta.url));
+const api = createApi({
+  basic: async () => [
+    await import("./wasm/basic.js"),
+    new URL("./wasm/basic_bg.wasm", import.meta.url),
+  ],
+  png: async () => [await import("./wasm/png.js"), new URL("./wasm/png_bg.wasm", import.meta.url)],
+});
 
 export const convert = api.convert;
 export const detectFormat = api.detectFormat;
