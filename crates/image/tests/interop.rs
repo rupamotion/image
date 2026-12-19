@@ -14,7 +14,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use rupamotion_image::{Format, Image, Limits, PixelFormat, encode};
+use rupamotion_image::{
+    EncodeOptions, Format, Image, Limits, PixelFormat, decode, encode, encode_with,
+};
 
 fn image(format: PixelFormat, width: u32, height: u32) -> Image {
     let channels = usize::from(format.bytes_per_pixel());
@@ -104,6 +106,29 @@ fn ffmpeg_reads_our_files_exactly() {
         if ffmpeg_rgba(&path, true) != expected {
             failures.push(String::from(name));
         }
+    }
+
+    // Lossy PNG: ffmpeg must see exactly the pixels we decode.
+    let grain: Vec<u8> = (0_u32..96 * 64 * 4)
+        .map(|i| {
+            let (pixel, channel) = (i / 4, i % 4);
+            let (x, y) = (pixel % 96, pixel / 96);
+            let noise = (pixel.wrapping_mul(2_654_435_761) >> (24 + channel)) % 16;
+            if channel == 3 { (255 - x) as u8 } else { (x * 2 + y * channel + noise) as u8 }
+        })
+        .collect();
+    let source = Image::from_raw(96, 64, PixelFormat::Rgba8, grain, &Limits::default()).unwrap();
+    let mut options = EncodeOptions::default();
+    options.quality = Some(50);
+    let lossy = encode_with(&source, Format::Png, &options).unwrap();
+    let ours = decode(&lossy, &Limits::default())
+        .unwrap()
+        .to_pixel_format(PixelFormat::Rgba8, &Limits::default())
+        .unwrap();
+    let path = dir.join("lossy.png");
+    fs::write(&path, &lossy).unwrap();
+    if ffmpeg_rgba(&path, false) != ours.data() {
+        failures.push(String::from("lossy.png"));
     }
 
     let _ = fs::remove_dir_all(&dir);

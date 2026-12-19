@@ -9,7 +9,7 @@ One Rust core, three ways to use it:
 - **Web app**: drag, drop, done, entirely in your browser
 
 > [!WARNING]
-> Early development. Lossless PNG optimization and conversion between PNG, BMP, QOI, Netpbm and TGA work today; JPEG, WebP and lossy compression are being built. Nothing is stable before 1.0.
+> Early development. PNG optimization (lossless and lossy) and conversion between PNG, BMP, QOI, Netpbm and TGA work today; JPEG and WebP are being built. Nothing is stable before 1.0.
 
 ## Why
 
@@ -23,6 +23,7 @@ One Rust core, three ways to use it:
 
 ```sh
 npx @rupamotion/image optimize *.png --in-place     # smaller, identical pixels
+npx @rupamotion/image optimize *.png --lossy -d small   # about a third of the size, quality 80
 npx @rupamotion/image convert scan.bmp --to png
 npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
 npx @rupamotion/image formats
@@ -32,6 +33,7 @@ npx @rupamotion/image formats
 import { convert, detectFormat, optimize } from "@rupamotion/image";
 
 const smaller = await optimize(pngBytes); // same pixels, fewer bytes
+const tiny = await optimize(pngBytes, { mode: "lossy", quality: 80 }); // up to 256 colors
 const png = await convert(bmpBytes, "png"); // Uint8Array
 await detectFormat(bytes); // "png", "jpeg", "webp", ... or null
 ```
@@ -45,7 +47,7 @@ rupamotion-image = "0.0"
 
 | Format                             |    Detect    |        Read        |  Write  |
 | ---------------------------------- | :----------: | :----------------: | :-----: |
-| PNG (lossless optimizer)           |      ✅      |         ✅         |   ✅    |
+| PNG (lossless and lossy optimizer) |      ✅      |         ✅         |   ✅    |
 | BMP, QOI, Netpbm (PBM/PGM/PPM/PAM) |      ✅      |         ✅         |   ✅    |
 | TGA                                | by extension |         ✅         |   ✅    |
 | JPEG, WebP, GIF                    |      ✅      |      planned       | planned |
@@ -54,7 +56,9 @@ rupamotion-image = "0.0"
 
 Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. PNG goes further: palettes, 1/2/4-bit depths, color-key transparency, several filter strategies, and our own DEFLATE encoder with near-optimal parsing. PNG and Netpbm keep 16-bit samples; the other formats store 8 bits.
 
-PNG optimization is within a few percent of oxipng and sometimes smaller: see [benches/README.md](benches/README.md) for numbers and how to reproduce them.
+Lossy PNG (`--lossy`, `--quality`, `mode: "lossy"`) reduces the image to a palette of at most 256 colors with adaptive dithering, chosen and checked against a quality target; images that cannot reach it stay lossless, and lossy output is never larger than lossless.
+
+Lossless PNG output is smaller than oxipng's on most of our benchmark images and on a real photograph, and lossy output beats a popular web service on size and measured quality for the photograph we tried: see [benches/README.md](benches/README.md) for numbers and how to reproduce them. Everything, including the quantizer and the DEFLATE encoder, is our own code under the MIT license.
 
 Decoders are checked against ffmpeg, an independent implementation, on fixtures it writes, and ffmpeg must read our files back pixel for pixel. Encoders and optimizers are written in-house, since they decide quality and size. Complex decoders use well-tested, fuzzed Rust crates. [docs/architecture.md](docs/architecture.md#key-decisions) explains why.
 

@@ -277,3 +277,47 @@ fn optimize_keeps_metadata_on_request_and_writes_elsewhere() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("not supported yet"));
 }
+
+/// A 64×64 RGB image with grain: thousands of colors no filter predicts.
+fn grainy_ppm() -> Vec<u8> {
+    let mut out = b"P6\n64 64\n255\n".to_vec();
+    let mut seed = 7_u32;
+    for y in 0..64_u8 {
+        for x in 0..64_u8 {
+            for base in [x * 3, y * 3, x.wrapping_add(y)] {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                out.push(base.wrapping_add(u8::try_from(seed >> 28).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn lossy_mode_uses_a_palette_and_validates_quality() {
+    let dir = TempDir::new("lossy");
+    std::fs::write(dir.path("grain.ppm"), grainy_ppm()).unwrap();
+    let output = rupa_image(&["convert", &dir.path("grain.ppm"), "-o", &dir.path("exact.png")]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let exact = std::fs::read(dir.path("exact.png")).unwrap();
+
+    let output =
+        rupa_image(&["optimize", &dir.path("exact.png"), "-o", &dir.path("small.png"), "-q", "60"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let small = std::fs::read(dir.path("small.png")).unwrap();
+    assert!(small.len() < exact.len(), "{} < {}", small.len(), exact.len());
+    assert!(small.windows(4).any(|w| w == b"PLTE"), "stored as a palette");
+
+    // Converting straight to a lossy PNG works too; other targets refuse it.
+    let output =
+        rupa_image(&["convert", &dir.path("grain.ppm"), "-o", &dir.path("direct.png"), "--lossy"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    for bad in [
+        vec!["optimize", "x.png", "-d", "out", "-q", "101"],
+        vec!["optimize", "x.png", "-d", "out", "--quality", "high"],
+        vec!["convert", "x.ppm", "--to", "bmp", "--lossy"],
+    ] {
+        let output = rupa_image(&bad);
+        assert!(!output.status.success(), "{bad:?}");
+    }
+}

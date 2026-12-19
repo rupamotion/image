@@ -173,16 +173,23 @@ pub(crate) fn analyze(image: &Image) -> Result<Analysis> {
     let colors = if wide {
         None
     } else {
-        let mut counts: HashMap<[u8; 4], usize> = HashMap::new();
+        // Colors in order of first appearance, so palette plans never depend on
+        // the hash map's random order.
+        let mut slots: HashMap<[u8; 4], usize> = HashMap::new();
+        let mut colors: Vec<([u8; 4], usize)> = Vec::new();
         let mut fits = true;
         for &pixel in canonical.data().as_chunks::<4>().0 {
-            *counts.entry(pixel).or_insert(0) += 1;
-            if counts.len() > 256 {
+            let slot = *slots.entry(pixel).or_insert(colors.len());
+            match colors.get_mut(slot) {
+                Some((_, count)) => *count = count.saturating_add(1),
+                None => colors.push((pixel, 1)),
+            }
+            if colors.len() > 256 {
                 fits = false;
                 break;
             }
         }
-        fits.then(|| counts.into_iter().collect())
+        fits.then_some(colors)
     };
     Ok(Analysis { canonical, wide, gray, alpha, colors })
 }
@@ -228,6 +235,86 @@ fn palette_plan(colors: &[([u8; 4], usize)], by_luma: bool) -> Plan {
     }
 }
 
+/// A palette ordered so that colors that often touch get nearby indexes
+/// (after Zeng et al., "An efficient color re-indexing scheme for palette-based
+/// compression"): dithered and photographic palettes then filter and match
+/// far better than sorted by count or brightness.
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "indexes are below the palette length, at most 256; counts are u64"
+)]
+fn neighbor_plan(colors: &[([u8; 4], usize)], image: &Image) -> Plan {
+    let n = colors.len();
+    let index: HashMap<[u8; 4], usize> =
+        colors.iter().enumerate().map(|(i, &(c, _))| (c, i)).collect();
+    let width = usize::try_from(image.width()).unwrap_or(0).max(1);
+    let ids: Vec<usize> = image
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| index.get(p).copied().unwrap_or(0))
+        .collect();
+    // How often each pair of colors touches, left-right and up-down.
+    let mut touch = vec![0_u64; n * n];
+    for (i, &a) in ids.iter().enumerate() {
+        let right = if (i + 1) % width != 0 { ids.get(i + 1) } else { None };
+        for &b in right.into_iter().chain(ids.get(i + width)) {
+            if a != b {
+                touch[a * n + b] += 1;
+                touch[b * n + a] += 1;
+            }
+        }
+    }
+    // Start from the pair that touches most, then grow the order at whichever
+    // end the next color, the one most tied to those placed, fits better.
+    let (mut first, mut second, mut most) = (0, usize::from(n > 1), 0);
+    for a in 0..n {
+        for b in a + 1..n {
+            if touch[a * n + b] > most {
+                (first, second, most) = (a, b, touch[a * n + b]);
+            }
+        }
+    }
+    let mut order = std::collections::VecDeque::from([first]);
+    if second != first {
+        order.push_back(second);
+    }
+    let mut placed = vec![false; n];
+    let mut ties = vec![0_u64; n];
+    for &p in &order {
+        placed[p] = true;
+        for c in 0..n {
+            ties[c] += touch[p * n + c];
+        }
+    }
+    while order.len() < n {
+        let Some(next) = (0..n).filter(|&c| !placed[c]).max_by_key(|&c| (ties[c], usize::MAX - c))
+        else {
+            break;
+        };
+        // Closeness to each end, counting the nearest few entries most.
+        let pull = |end: &mut dyn Iterator<Item = &usize>| -> u64 {
+            end.take(4).zip([8_u64, 4, 2, 1]).map(|(&p, w)| touch[next * n + p] * w).sum()
+        };
+        let front = pull(&mut order.iter());
+        let back = pull(&mut order.iter().rev());
+        if front > back {
+            order.push_front(next);
+        } else {
+            order.push_back(next);
+        }
+        placed[next] = true;
+        for c in 0..n {
+            ties[c] += touch[next * n + c];
+        }
+    }
+    let mut plan = palette_plan(colors, false);
+    plan.palette = order.into_iter().filter_map(|i| colors.get(i).map(|&(c, _)| c)).collect();
+    plan
+}
+
 /// Lossless plans for the image, most promising first.
 pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Vec<Plan> {
     let wide_depth = if analysis.wide { 16 } else { 8 };
@@ -264,10 +351,19 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
     if allowed.color
         && let Some(colors) = &analysis.colors
     {
-        plans.push(palette_plan(colors, false));
+        let by_count = palette_plan(colors, false);
+        let at = plans.len();
         if effort != Effort::Fast {
+            if colors.len() > 2 {
+                // The greedy order breaks ties by position, and the best seed
+                // differs per image: grow it from first appearance and from count.
+                let counted: Vec<_> = by_count.palette.iter().map(|&c| (c, 0)).collect();
+                plans.push(neighbor_plan(colors, &analysis.canonical));
+                plans.push(neighbor_plan(&counted, &analysis.canonical));
+            }
             plans.push(palette_plan(colors, true));
         }
+        plans.insert(at, by_count);
     }
     if allowed.color || plans.is_empty() {
         let (color, key) = match analysis.alpha {
@@ -282,7 +378,7 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
     plans.dedup();
     let keep = match effort {
         Effort::Fast => 1,
-        Effort::Default => 3,
+        Effort::Default => 4,
         _ => plans.len(),
     };
     plans.truncate(keep);

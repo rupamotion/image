@@ -8,6 +8,34 @@ import initWasm, {
   version as wasmVersion,
 } from "./wasm/image.js";
 
+/** Quality used by lossy mode when none is given. */
+const DEFAULT_QUALITY = 80;
+
+/**
+ * The quality to pass to WebAssembly: a number in lossy mode, `undefined` in
+ * lossless mode. `quality` alone implies lossy mode.
+ *
+ * @param {{ mode?: string, quality?: number }} options
+ * @returns {number | undefined}
+ */
+function lossyQuality(options) {
+  const mode = options.mode ?? (options.quality === undefined ? "lossless" : "lossy");
+  if (mode === "lossless") {
+    if (options.quality !== undefined) {
+      throw new TypeError('quality only applies with mode "lossy"');
+    }
+    return undefined;
+  }
+  if (mode !== "lossy") {
+    throw new TypeError(`unknown mode "${mode}"; use "lossless" or "lossy"`);
+  }
+  const quality = options.quality ?? DEFAULT_QUALITY;
+  if (!Number.isInteger(quality) || quality < 0 || quality > 100) {
+    throw new RangeError("quality must be a whole number from 0 to 100");
+  }
+  return quality;
+}
+
 /**
  * @param {() => Promise<unknown>} loadModule resolves to what wasm-bindgen's init accepts
  */
@@ -41,6 +69,7 @@ export function createApi(loadModule) {
         to,
         options.from ?? undefined,
         options.effort ?? undefined,
+        lossyQuality(options),
       );
     },
     async optimize(bytes, options = {}) {
@@ -49,6 +78,7 @@ export function createApi(loadModule) {
         toBytes(bytes),
         options.effort ?? undefined,
         options.keepMetadata ?? false,
+        lossyQuality(options),
       );
     },
     async formats() {

@@ -82,6 +82,11 @@ pub(crate) struct Optimal {
     prime: usize,
     /// Start the cost model from a lazy parse instead of the fixed code.
     lazy_seed: bool,
+    /// Also parse from literal costs taken from the raw bytes, and keep
+    /// whichever parse costs less once split into blocks: models settle on
+    /// different parses, and the literal-heavy one often wins with per-block
+    /// codes (photographs, dithered palettes).
+    raw_seed: bool,
 }
 
 impl Optimal {
@@ -93,6 +98,7 @@ impl Optimal {
                 passes: 5,
                 prime: WINDOW - 1,
                 lazy_seed: false,
+                raw_seed: true,
             }),
             Level::Exhaustive => Some(Self {
                 depth: 256,
@@ -100,6 +106,7 @@ impl Optimal {
                 passes: 5,
                 prime: WINDOW - 1,
                 lazy_seed: false,
+                raw_seed: true,
             }),
             _ => None,
         }
@@ -329,7 +336,7 @@ fn common_prefix(a: &[u8], b: &[u8], start: usize, max: usize) -> usize {
 
 const TREE_NONE: u32 = u32::MAX;
 const HASH4_BITS: u32 = 16;
-const HASH3_BITS: u32 = 15;
+const HASH3_BITS: u32 = 18;
 
 /// A binary-tree match finder (as in LZMA and libdeflate): previous positions
 /// with the same 4-byte hash form a tree ordered by the data that follows them,
@@ -495,6 +502,7 @@ impl Estimator {
             // Less context than the final parse: enough to rank, cheaper to prime.
             prime: WINDOW / 2,
             lazy_seed: true,
+            raw_seed: true,
         },
         samples: 6,
         sample_len: 64 * 1024,
@@ -507,6 +515,7 @@ impl Estimator {
             passes: 1,
             prime: WINDOW - 1,
             lazy_seed: true,
+            raw_seed: true,
         },
         samples: 8,
         sample_len: 64 * 1024,
@@ -1087,6 +1096,25 @@ impl Costs {
         costs
     }
 
+    /// Literals priced by how often each byte occurs in `raw`, matches as under
+    /// the fixed code: a start that favors literals, which pays off when
+    /// blocks get their own codes (as libdeflate starts its parses).
+    #[allow(clippy::cast_precision_loss, reason = "byte counts, used for estimates")]
+    fn from_raw(raw: &[u8]) -> Self {
+        let mut counts = [0_u32; 256];
+        for &b in raw {
+            if let Some(c) = counts.get_mut(usize::from(b)) {
+                *c += 1;
+            }
+        }
+        let total = raw.len().max(1) as f32;
+        let mut costs = Self::fixed();
+        for (cost, &count) in costs.literal.iter_mut().zip(&counts) {
+            *cost = if count == 0 { total.log2() + 1.0 } else { (total / count as f32).log2() };
+        }
+        costs
+    }
+
     /// Costs from the symbol statistics of a parse: about `log2(total / count)` bits each.
     #[allow(clippy::cast_precision_loss, reason = "symbol counts, used for estimates")]
     fn from_tokens(tokens: &[Token]) -> Self {
@@ -1311,6 +1339,32 @@ fn split_blocks(prefix: &[Histogram], lo: usize, hi: usize, ends: &mut Vec<usize
     }
 }
 
+/// Splits `tokens` where new Huffman codes pay for their headers, as blocks
+/// of (tokens, histogram).
+fn split_tokens(tokens: &[Token], segment: usize) -> Vec<(Vec<Token>, Histogram)> {
+    let segments: Vec<&[Token]> = tokens.chunks(segment.max(1)).collect();
+    let mut prefix = vec![Histogram::EMPTY];
+    for part in &segments {
+        let next = prefix.last().map_or(Histogram::EMPTY, |p| p.plus(&Histogram::of(part)));
+        prefix.push(next);
+    }
+    let mut ends = Vec::new();
+    split_blocks(&prefix, 0, segments.len(), &mut ends);
+    let mut blocks = Vec::new();
+    let mut lo = 0;
+    for hi in ends {
+        let first = lo * segment;
+        let last = (hi * segment).min(tokens.len());
+        let histogram = match (prefix.get(hi), prefix.get(lo)) {
+            (Some(b), Some(a)) => b.minus(a),
+            _ => Histogram::EMPTY,
+        };
+        blocks.push((tokens.get(first..last).unwrap_or_default().to_vec(), histogram));
+        lo = hi;
+    }
+    blocks
+}
+
 /// A block about to be written: its tokens, symbol counts and input range.
 struct Pending {
     tokens: Vec<Token>,
@@ -1440,24 +1494,36 @@ fn parse_chunk(data: &[u8], start: usize, end: usize, optimal: &Optimal) -> Vec<
     if optimal.passes == 0 {
         return lazy_parse(block, &offsets, &matches);
     }
-    let mut costs = if optimal.lazy_seed {
+    let first = if optimal.lazy_seed {
         Costs::from_tokens(&lazy_parse(block, &offsets, &matches))
     } else {
         Costs::fixed()
     };
-    let mut best: Option<(u64, Vec<Token>)> = None;
-    for _ in 0..optimal.passes {
-        let tokens = shortest_path(block, &offsets, &matches, &costs, optimal.long_match);
-        let bits = block_cost(&tokens);
-        costs = Costs::from_tokens(&tokens);
-        if best.as_ref().is_none_or(|(smallest, _)| bits < *smallest) {
-            best = Some((bits, tokens));
-        } else {
-            // Converged: another pass from a model that did not help rarely does.
-            break;
+    let refine = |mut costs: Costs| {
+        let mut best: Option<(u64, Vec<Token>)> = None;
+        for _ in 0..optimal.passes {
+            let tokens = shortest_path(block, &offsets, &matches, &costs, optimal.long_match);
+            let bits = block_cost(&tokens);
+            costs = Costs::from_tokens(&tokens);
+            if best.as_ref().is_none_or(|(smallest, _)| bits < *smallest) {
+                best = Some((bits, tokens));
+            } else {
+                // Converged: another pass from a model that did not help rarely does.
+                break;
+            }
         }
+        best.map_or_else(Vec::new, |(_, tokens)| tokens)
+    };
+    let tokens = refine(first);
+    if !optimal.raw_seed {
+        return tokens;
     }
-    best.map_or_else(Vec::new, |(_, tokens)| tokens)
+    // Parses can settle on different models: compare as the blocks will be written.
+    let split_cost = |tokens: &[Token]| -> u64 {
+        split_tokens(tokens, SEGMENT_TOKENS).iter().map(|(_, h)| h.cost()).sum()
+    };
+    let other = refine(Costs::from_raw(block));
+    if split_cost(&other) < split_cost(&tokens) { other } else { tokens }
 }
 
 /// Bits of `tokens` as one block, the cheapest of stored, fixed and dynamic,

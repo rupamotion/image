@@ -6,6 +6,7 @@ import {
   type Format,
   type FormatInfo,
   formats,
+  type Mode,
 } from "@rupamotion/image";
 
 type Row = {
@@ -20,6 +21,8 @@ type Row = {
 let formatList = $state<FormatInfo[]>([]);
 let target = $state<Format>("png");
 let effort = $state<Effort>("default");
+let mode = $state<Mode>("lossless");
+let quality = $state(80);
 let rows = $state<Row[]>([]);
 let dragging = $state(false);
 let loadError = $state<string | null>(null);
@@ -68,7 +71,12 @@ async function run(row: Row) {
     row.source = byId(await detectFormat(bytes)) ?? byExtension(row.file.name);
     const format = byId(target);
     if (!format) throw new Error(`unknown output format ${target}`);
-    const encoded = await convert(bytes, target, { from: row.source?.id, effort });
+    const lossy = target === "png" && mode === "lossy";
+    const encoded = await convert(bytes, target, {
+      from: row.source?.id,
+      effort,
+      ...(lossy ? { mode, quality } : {}),
+    });
     const url = URL.createObjectURL(new Blob([encoded], { type: format.mime }));
     const name = `${stem(row.file.name)}.${format.extensions[0]}`;
     row.output = { url, name, size: encoded.length, format };
@@ -140,6 +148,28 @@ function onDrop(event: DragEvent) {
             <option value="max">Max</option>
           </select>
         </label>
+        <label>
+          Mode
+          <select bind:value={mode} onchange={retarget}>
+            <option value="lossless">Lossless</option>
+            <option value="lossy">Lossy</option>
+          </select>
+        </label>
+        {#if mode === "lossy"}
+          <label>
+            Quality
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              bind:value={quality}
+              onchange={retarget}
+              aria-valuetext={`${quality}`}
+            />
+            <output>{quality}</output>
+          </label>
+        {/if}
       {/if}
     </div>
     {#if rows.length > 0}
@@ -199,6 +229,10 @@ function onDrop(event: DragEvent) {
   <footer>
     <p>Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage.</p>
     <p>PNG to PNG is optimized: a smaller file, exactly the same pixels.</p>
+    <p>
+      Lossy mode reduces PNG to at most 256 colors where you cannot tell the difference (quality
+      80), often a third of the size. Below the chosen quality, the file stays lossless.
+    </p>
     {#if readable}
       <p>Reads and writes {readable}. More formats are coming.</p>
     {/if}
@@ -252,6 +286,16 @@ function onDrop(event: DragEvent) {
     align-items: center;
     gap: 0.5rem;
     font-weight: 600;
+  }
+
+  input[type="range"] {
+    width: 8rem;
+    accent-color: var(--accent, currentColor);
+  }
+
+  output {
+    min-width: 2ch;
+    font-variant-numeric: tabular-nums;
   }
 
   select {

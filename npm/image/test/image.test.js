@@ -52,6 +52,36 @@ test("writes and optimizes PNG losslessly", async () => {
   await assert.rejects(optimize(png, { effort: "extreme" }), /unknown effort/);
 });
 
+test("lossy mode makes many-color PNGs smaller and validates options", async () => {
+  // A 96×96 gradient with grain, like a photograph: thousands of colors that
+  // no filter predicts, so a palette pays off.
+  const size = 96;
+  const header = new TextEncoder().encode(`P6\n${size} ${size}\n255\n`);
+  const pixels = new Uint8Array(size * size * 3);
+  let seed = 7;
+  const grain = () => {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    return (seed >>> 24) % 12;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 3;
+      pixels.set([x * 2 + grain(), y * 2 + grain(), ((x + y) & 127) + grain()], i);
+    }
+  }
+  const ppm = new Uint8Array([...header, ...pixels]);
+  const lossless = await convert(ppm, "png");
+  const lossy = await convert(ppm, "png", { mode: "lossy", quality: 60 });
+  assert.equal(await detectFormat(lossy), "png");
+  assert.ok(lossy.length < lossless.length, `${lossy.length} < ${lossless.length}`);
+  const again = await optimize(lossless, { quality: 60 });
+  assert.ok(again.length < lossless.length);
+  await assert.rejects(optimize(lossless, { mode: "lossless", quality: 50 }), TypeError);
+  await assert.rejects(optimize(lossless, { mode: "fuzzy" }), TypeError);
+  await assert.rejects(optimize(lossless, { quality: 101 }), RangeError);
+  await assert.rejects(convert(ppm, "qoi", { mode: "lossy" }), /lossy mode applies to PNG/);
+});
+
 test("lists formats with capabilities", async () => {
   const list = await formats();
   const qoi = list.find((f) => f.id === "qoi");

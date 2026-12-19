@@ -11,6 +11,7 @@ pub mod deflate;
 mod encode;
 mod filter;
 mod huffman;
+mod lossy;
 mod optimize;
 mod parallel;
 mod reduce;
@@ -115,6 +116,27 @@ mod tests {
         let again =
             optimize(&optimized, &Options::with_effort(Effort::Max), &Limits::default()).unwrap();
         assert_eq!(again, optimized);
+    }
+
+    #[test]
+    fn same_input_gives_the_same_bytes() {
+        // A scattered 200-color palette: plan ordering must not follow hash order.
+        let palette = image(PixelFormat::Rgb8, 64, 48, |x, y, c| {
+            let i = (x * 7 + y * 13 + (x * y) % 11) % 200;
+            (i * [37, 91, 53][c] % 251) as u8
+        });
+        // A grainy gradient, which lossy mode reduces to a palette.
+        let grainy = image(PixelFormat::Rgb8, 96, 64, |x, y, c| {
+            let noise = (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) >> 29;
+            (x * 2 + y + c as u32 * 30 + noise) as u8
+        });
+        let lossy = Options { quality: Some(80), ..Options::default() };
+        for (source, options) in [(&palette, Options::default()), (&grainy, lossy)] {
+            let first = encode(source, &options).unwrap();
+            for _ in 0..4 {
+                assert_eq!(encode(source, &options).unwrap(), first);
+            }
+        }
     }
 
     #[test]

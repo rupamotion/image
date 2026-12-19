@@ -7,7 +7,7 @@ use crate::chunk::{Chunk, SIGNATURE, write_chunk};
 use crate::deflate::{self, Estimator, Level};
 use crate::filter::{AllFilters, Strategy};
 use crate::reduce::{self, Allowed, ColorType, Plan};
-use crate::{decode, filter, parallel};
+use crate::{decode, filter, lossy, parallel};
 
 /// PNG encoding and optimization settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -18,13 +18,17 @@ pub struct Options {
     /// Keep text, time, Exif and unknown safe-to-copy chunks when optimizing.
     /// Color and resolution chunks are always kept.
     pub keep_metadata: bool,
+    /// Lossy mode: reduce the image to a palette of at most 256 colors when
+    /// it stays at least this good (0 to 100; 80 is a good default). `None`
+    /// keeps every pixel exactly.
+    pub quality: Option<u8>,
 }
 
 impl Options {
     /// Options with the given effort and metadata stripped.
     #[must_use]
     pub const fn with_effort(effort: Effort) -> Self {
-        Self { effort, keep_metadata: false }
+        Self { effort, keep_metadata: false, quality: None }
     }
 }
 
@@ -45,6 +49,32 @@ pub fn encode(image: &Image, options: &Options) -> Result<Vec<u8>> {
 
 /// Encodes with extra chunks copied in, limited to `allowed` color types.
 pub(crate) fn encode_with(
+    image: &Image,
+    options: Options,
+    extra: &[Chunk<'_>],
+    allowed: Allowed,
+) -> Result<Vec<u8>> {
+    // Lossy mode quantizes first; the palette image is then stored exactly.
+    // A color profile that restricts output to gray rules a color palette out.
+    let quantized = match options.quality {
+        Some(quality) if allowed.color => lossy::quantize(image, quality)?,
+        _ => None,
+    };
+    let Some(quantized) = quantized else { return encode_exact(image, options, extra, allowed) };
+    let lossy = encode_exact(&quantized, options, extra, allowed)?;
+    // Dithering noise can cost more than perfectly predictable pixels (smooth
+    // synthetic gradients): lossy mode never returns more than lossless does.
+    // A quick lossless pass tells whether the full one is worth running.
+    let quick = encode_exact(image, Options::with_effort(Effort::Fast), extra, allowed)?;
+    if quick.len() >= lossy.len() {
+        return Ok(lossy);
+    }
+    let lossless = encode_exact(image, Options { quality: None, ..options }, extra, allowed)?;
+    Ok([lossy, quick, lossless].into_iter().min_by_key(Vec::len).unwrap_or_default())
+}
+
+/// Encodes `image` exactly as given.
+fn encode_exact(
     image: &Image,
     options: Options,
     extra: &[Chunk<'_>],
@@ -210,20 +240,15 @@ impl Layouts {
     /// does not), and returns the best trial of each layout, up to
     /// `search.finalists`.
     fn rank(&self, trials: &[(usize, Strategy)], search: &Search) -> Result<Vec<usize>> {
-        // Layouts first: one MinSum trial each. A layout far behind the best
-        // (8-bit gray against a 1-bit palette, say) is not worth all its filters.
-        let representatives: Vec<usize> = (0..self.plans.len())
-            .filter_map(|plan| {
-                let of_plan = |&i: &usize| trials.get(i).is_some_and(|t| t.0 == plan);
-                let all: Vec<usize> = (0..trials.len()).filter(of_plan).collect();
-                all.iter()
-                    .copied()
-                    .find(|&i| trials.get(i).is_some_and(|t| t.1 == Strategy::MinSum))
-                    .or_else(|| all.first().copied())
-            })
+        // Layouts first: an unfiltered and a MinSum trial each, as either can
+        // suit a layout best. A layout far behind the best (8-bit gray against
+        // a 1-bit palette, say) is not worth all its filters.
+        let typical = [Strategy::Fixed(0), Strategy::MinSum];
+        let representatives: Vec<usize> = (0..trials.len())
+            .filter(|&i| trials.get(i).is_some_and(|t| typical.contains(&t.1)))
             .collect();
         let mut sizes = vec![None; trials.len()];
-        if representatives.len() > 1 {
+        if self.plans.len() > 1 {
             for (size, i) in self.estimate(trials, &representatives, search)? {
                 if let Some(slot) = sizes.get_mut(i) {
                     *slot = Some(size);
@@ -232,14 +257,12 @@ impl Layouts {
         }
         let best = sizes.iter().flatten().copied().min().unwrap_or(usize::MAX);
         let contender = |plan: usize| {
-            representatives.iter().all(|&i| {
-                trials.get(i).is_none_or(|t| t.0 != plan)
-                    || sizes
-                        .get(i)
-                        .copied()
-                        .flatten()
-                        .is_none_or(|size| size <= best.saturating_add(best / 4))
-            })
+            let mut tried = representatives
+                .iter()
+                .filter(|&&i| trials.get(i).is_some_and(|t| t.0 == plan))
+                .filter_map(|&i| sizes.get(i).copied().flatten())
+                .peekable();
+            tried.peek().is_none() || tried.any(|size| size <= best.saturating_add(best / 4))
         };
         let remaining: Vec<usize> = (0..trials.len())
             .filter(|&i| sizes.get(i).copied().flatten().is_none())

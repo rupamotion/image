@@ -24,6 +24,7 @@ Usage:
 
 Commands:
   optimize <file>... --in-place     Make PNG files smaller without changing a pixel
+  optimize <file>... --lossy -d <dir>  ...or much smaller, with up to 256 colors
   optimize <file>... -d <dir>       ...writing the results to another directory
   convert <file>... --to <format>   Convert files, writing <name>.<ext> next to each
   convert <file> -o <output>        Convert one file; the format follows the extension
@@ -34,6 +35,9 @@ Options for optimize and convert:
   -o, --output <file>    Output file (single input only)
   -d, --out-dir <dir>    Directory for outputs (created if missing)
   -e, --effort <level>   fast, default or max: how hard to search for a small file
+      --lossy            Lossy PNG: up to 256 colors with dithering, at quality 80
+  -q, --quality <0-100>  Lossy PNG at this quality (implies --lossy); files that
+                         cannot reach it stay lossless
       --force            Overwrite existing output files
 Optimize only:
       --in-place         Replace each input with its optimized version
@@ -94,6 +98,16 @@ fn parse_format(name: &str) -> Result<Format, lexopt::Error> {
     })
 }
 
+/// Quality for `--lossy` without `--quality`.
+const DEFAULT_QUALITY: u8 = 80;
+
+fn parse_quality(text: &str) -> Result<u8, lexopt::Error> {
+    text.parse::<u8>()
+        .ok()
+        .filter(|&q| q <= 100)
+        .ok_or_else(|| format!("quality must be a number from 0 to 100, not '{text}'").into())
+}
+
 fn parse_effort(name: &str) -> Result<Effort, lexopt::Error> {
     Effort::from_name(name)
         .ok_or_else(|| format!("unknown effort '{name}'; use fast, default or max").into())
@@ -101,6 +115,7 @@ fn parse_effort(name: &str) -> Result<Effort, lexopt::Error> {
 
 /// Options shared by `convert` and `optimize`.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools, reason = "one field per command-line switch")]
 struct Flags {
     output: Option<PathBuf>,
     out_dir: Option<PathBuf>,
@@ -109,6 +124,8 @@ struct Flags {
     effort: Option<Effort>,
     in_place: bool,
     keep_metadata: bool,
+    lossy: bool,
+    quality: Option<u8>,
     force: bool,
 }
 
@@ -135,6 +152,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, lexopt::Er
                     Long("force") => flags.force = true,
                     Long("in-place") => flags.in_place = true,
                     Long("keep-metadata") => flags.keep_metadata = true,
+                    Long("lossy") => flags.lossy = true,
+                    Short('q') | Long("quality") => {
+                        flags.quality = Some(parse_quality(&parser.value()?.string()?)?);
+                    }
                     Short('o') | Long("output") => flags.output = Some(parser.value()?.into()),
                     Short('d') | Long("out-dir") => flags.out_dir = Some(parser.value()?.into()),
                     Short('t') | Long("to") => {
@@ -204,8 +225,12 @@ fn job(
         if !can_encode(to) {
             return Err(format!("writing {} is not supported yet", to.name()).into());
         }
+        if (flags.lossy || flags.quality.is_some()) && to != Format::Png {
+            return Err("--lossy and --quality apply to PNG output".into());
+        }
         Action::Convert(to)
     };
+    let quality = flags.quality.or(flags.lossy.then_some(DEFAULT_QUALITY));
     Ok(Command::Process(Job {
         action,
         inputs,
@@ -215,6 +240,7 @@ fn job(
         from: flags.from,
         effort: flags.effort.unwrap_or_default(),
         keep_metadata: flags.keep_metadata,
+        quality,
         force: flags.force,
         json,
     }))
@@ -365,6 +391,7 @@ mod tests {
                 from: None,
                 effort: Effort::Default,
                 keep_metadata: false,
+                quality: None,
                 force: false,
                 json: false,
             })
@@ -394,6 +421,21 @@ mod tests {
             (job.action, job.effort, job.in_place, job.keep_metadata),
             (Action::Optimize, Effort::Max, true, true)
         );
+        let lossy = |extra: &[&str]| {
+            let mut words = vec!["optimize", "a.png", "-d", "out"];
+            words.extend_from_slice(extra);
+            match parse(args(&words)) {
+                Ok(Command::Process(job)) => Ok(job.quality),
+                Ok(_) => panic!("expected optimize"),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        assert_eq!(lossy(&[]), Ok(None));
+        assert_eq!(lossy(&["--lossy"]), Ok(Some(80)));
+        assert_eq!(lossy(&["-q", "65"]), Ok(Some(65)));
+        assert_eq!(lossy(&["--lossy", "--quality", "90"]), Ok(Some(90)));
+        assert!(lossy(&["-q", "101"]).is_err());
+        assert!(parse(args(&["convert", "a.png", "--to", "bmp", "--lossy"])).is_err());
     }
 
     #[test]

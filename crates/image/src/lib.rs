@@ -46,6 +46,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct EncodeOptions {
     /// How hard to search for a small file. Formats without choices ignore it.
     pub effort: Effort,
+    /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
+    /// good default); `None` keeps every pixel. PNG reduces the image to a
+    /// palette of at most 256 colors with dithering, and stays lossless when
+    /// no palette reaches the quality. Lossless formats ignore it.
+    pub quality: Option<u8>,
 }
 
 /// Settings for [`optimize`].
@@ -57,6 +62,11 @@ pub struct OptimizeOptions {
     /// Keep text, time and Exif metadata. Chunks that change how the image
     /// looks, such as color profiles, are always kept.
     pub keep_metadata: bool,
+    /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
+    /// good default); `None` keeps every pixel. PNG reduces the image to a
+    /// palette of at most 256 colors with dithering, and stays lossless when
+    /// no palette reaches the quality.
+    pub quality: Option<u8>,
 }
 
 /// Detects the format of an encoded image from its first bytes.
@@ -166,7 +176,11 @@ pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Re
         #[cfg(feature = "basic")]
         Format::Tga => basic::tga::encode(image),
         #[cfg(feature = "png")]
-        Format::Png => png::encode(image, &png::Options::with_effort(options.effort)),
+        Format::Png => {
+            let mut png_options = png::Options::with_effort(options.effort);
+            png_options.quality = options.quality;
+            png::encode(image, &png_options)
+        }
         _ => {
             let _ = (image, options);
             Err(Error::UnsupportedFormat)
@@ -187,6 +201,7 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
         Format::Png => {
             let mut png_options = png::Options::with_effort(options.effort);
             png_options.keep_metadata = options.keep_metadata;
+            png_options.quality = options.quality;
             png::optimize(bytes, &png_options, limits)
         }
         _ => {

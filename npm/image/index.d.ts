@@ -44,6 +44,10 @@ export interface ConvertOptions {
   from?: Format;
   /** How hard to search for a small file (PNG). Defaults to `"default"`. */
   effort?: Effort;
+  /** `"lossless"` (the default) or `"lossy"`, for PNG output. See {@link Mode}. */
+  mode?: Mode;
+  /** Lossy quality from 0 to 100; implies `mode: "lossy"`. Defaults to 80. */
+  quality?: number;
 }
 
 export interface OptimizeOptions {
@@ -51,7 +55,19 @@ export interface OptimizeOptions {
   effort?: Effort;
   /** Keep text, time and Exif metadata. Color profiles are always kept. */
   keepMetadata?: boolean;
+  /** `"lossless"` (the default) or `"lossy"`. See {@link Mode}. */
+  mode?: Mode;
+  /** Lossy quality from 0 to 100; implies `mode: "lossy"`. Defaults to 80. */
+  quality?: number;
 }
+
+/**
+ * How to compress. `"lossless"` keeps every pixel. `"lossy"` reduces a PNG to
+ * at most 256 colors with dithering when the result stays at `quality`
+ * (80 matches what most people cannot tell apart; 100 keeps photographs
+ * lossless), often three times smaller.
+ */
+export type Mode = "lossless" | "lossy";
 
 /**
  * Converts an encoded image to another format and resolves to the new file's bytes.
@@ -65,8 +81,9 @@ export function convert(
 ): Promise<Uint8Array<ArrayBuffer>>;
 
 /**
- * Makes a file smaller without changing a single pixel (PNG). Resolves to the
- * input unchanged when it cannot be made smaller. Color profiles, gamma and
+ * Makes a file smaller (PNG): without changing a single pixel by default, or
+ * much smaller with `mode: "lossy"`. Resolves to the input unchanged when it
+ * cannot be made smaller. Color profiles, gamma and
  * resolution are kept; text, time and Exif metadata only with `keepMetadata`.
  */
 export function optimize(

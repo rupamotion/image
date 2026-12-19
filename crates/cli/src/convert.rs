@@ -36,6 +36,8 @@ pub(crate) struct Job {
     pub(crate) from: Option<Format>,
     pub(crate) effort: Effort,
     pub(crate) keep_metadata: bool,
+    /// Lossy mode at this quality; `None` keeps every pixel.
+    pub(crate) quality: Option<u8>,
     pub(crate) force: bool,
     pub(crate) json: bool,
 }
@@ -160,6 +162,7 @@ fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> 
         let mut options = OptimizeOptions::default();
         options.effort = job.effort;
         options.keep_metadata = job.keep_metadata;
+        options.quality = job.quality;
         let encoded = optimize(&bytes, &options, &limits).map_err(|e| e.to_string())?;
         let (width, height) = png_size(&encoded);
         (encoded, width, height)
@@ -172,6 +175,7 @@ fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> 
         let image: Image = decode_as(&bytes, from, &limits).map_err(|e| e.to_string())?;
         let mut options = EncodeOptions::default();
         options.effort = job.effort;
+        options.quality = job.quality;
         let encoded = encode_with(&image, to, &options).map_err(|e| e.to_string())?;
         (encoded, image.width(), image.height())
     };

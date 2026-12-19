@@ -62,6 +62,13 @@ fn parse_effort(name: Option<&str>) -> Result<Effort, JsError> {
     })
 }
 
+fn check_quality(quality: Option<u8>) -> Result<Option<u8>, JsError> {
+    match quality {
+        Some(q) if q > 100 => Err(JsError::new("quality must be from 0 to 100")),
+        other => Ok(other),
+    }
+}
+
 fn js_error(error: &rupamotion_image::Error) -> JsError {
     JsError::new(&error.to_string())
 }
@@ -80,8 +87,13 @@ pub fn convert(
     to: &str,
     from: Option<String>,
     effort: Option<String>,
+    quality: Option<u8>,
 ) -> Result<Vec<u8>, JsError> {
     let to = parse_format(to)?;
+    let quality = check_quality(quality)?;
+    if quality.is_some() && to != Format::Png {
+        return Err(JsError::new("lossy mode applies to PNG output"));
+    }
     let effort = parse_effort(effort.as_deref())?;
     let from = match from {
         Some(name) => parse_format(&name)?,
@@ -96,16 +108,20 @@ pub fn convert(
     if from == to && can_optimize(to) {
         let mut options = OptimizeOptions::default();
         options.effort = effort;
+        options.quality = quality;
         return optimize_bytes(bytes, &options, &Limits::default()).map_err(|e| js_error(&e));
     }
     let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;
     let mut options = EncodeOptions::default();
     options.effort = effort;
+    options.quality = quality;
     encode_with(&image, to, &options).map_err(|e| js_error(&e))
 }
 
-/// Makes a file smaller without changing a single pixel. Returns the input
-/// unchanged when it cannot be made smaller.
+/// Makes a file smaller: without changing a single pixel, or with `quality`
+/// (0 to 100) in lossy mode, which reduces PNG to at most 256 colors when the
+/// result stays that good. Returns the input unchanged when it cannot be made
+/// smaller.
 ///
 /// # Errors
 ///
@@ -116,10 +132,12 @@ pub fn optimize(
     bytes: &[u8],
     effort: Option<String>,
     keep_metadata: Option<bool>,
+    quality: Option<u8>,
 ) -> Result<Vec<u8>, JsError> {
     let mut options = OptimizeOptions::default();
     options.effort = parse_effort(effort.as_deref())?;
     options.keep_metadata = keep_metadata.unwrap_or(false);
+    options.quality = check_quality(quality)?;
     optimize_bytes(bytes, &options, &Limits::default()).map_err(|error| match error {
         rupamotion_image::Error::UnsupportedFormat => {
             let name = detect_format(bytes).map_or("this format", Format::name);
