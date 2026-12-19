@@ -20,7 +20,7 @@
                       │           │              ├─ index.js / node.js  (JS API, loads the WASM)
                       └─────▶ bin/rupa-image.cjs  └─ bin/rupa-image.cjs  (launches the native binary)
                                                         │
-                                                  apps/web (Vite + Svelte)
+                                                  apps/web (Astro + Svelte)
 ```
 
 ## Crates

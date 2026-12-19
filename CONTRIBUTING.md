@@ -7,7 +7,7 @@ Thanks for helping. This guide covers setup, the project's rules, and how change
 You need:
 
 - Rust (via [rustup](https://rustup.rs)). `rust-toolchain.toml` picks the right version.
-- Node 20+ and [pnpm](https://pnpm.io) for the npm package and web app.
+- Node 20+ and [pnpm](https://pnpm.io) for the npm package; Node 22.23+ for the web app (Astro).
 - `wasm-bindgen-cli` at the version in `Cargo.lock`. `cargo xtask wasm` prints the exact install command if it is missing.
 - Optional: `wasm-opt` from [binaryen](https://github.com/WebAssembly/binaryen) for smaller WASM output.
 
@@ -16,7 +16,7 @@ pnpm install
 cargo test --workspace         # Rust tests
 cargo xtask wasm               # build the WebAssembly module
 pnpm test                      # npm package tests
-pnpm dev                       # web app at http://localhost:5173
+pnpm dev                       # web app at http://localhost:4321
 ```
 
 Deeper checks, run in CI as well:

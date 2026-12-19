@@ -3,20 +3,25 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "svelte-check && vite build",
-    "preview": "vite preview",
-    "check": "svelte-check"
+    "dev": "astro dev",
+    "build": "astro check && svelte-check && astro build",
+    "preview": "astro preview",
+    "check": "astro check && svelte-check",
+    "deploy:cloudflare": "pnpm run build && wrangler deploy"
   },
   "dependencies": {
     "@rupamotion/image": "workspace:*"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@tsconfig/svelte": "^5.0.9",
+    "@astrojs/check": "^0.9.12",
+    "@astrojs/sitemap": "^3.7.8",
+    "@astrojs/svelte": "^9.1.7",
+    "astro": "^7.5.2",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
-    "typescript": "^6.0.3",
-    "vite": "^8.4.4"
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=22.23.4"
   }
 }

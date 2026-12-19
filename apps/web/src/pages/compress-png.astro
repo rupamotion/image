@@ -1,0 +1,51 @@
+---
+import Tool from "../components/Tool.svelte";
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Compress PNG without losing quality"
+  description="Make PNG files smaller without changing a single pixel. Lossless PNG optimization in your browser: no uploads, no limits, free and open source."
+>
+  <h1>Compress PNG losslessly</h1>
+  <p class="lede">Smaller PNG files with exactly the same pixels, right in your browser.</p>
+
+  <Tool client:load />
+
+  <div class="prose">
+    <h2>How it gets smaller</h2>
+    <p>
+      The optimizer tries the ways PNG can store an image (gray, palettes in several color orders,
+      true color, with or without alpha) and per-row filters, ranks them by how well they compress,
+      and compresses the best with its own near-optimal DEFLATE encoder. Each result is decoded and
+      compared with the original pixel for pixel before you get it, and a file is never made larger.
+    </p>
+    <h2>Effort</h2>
+    <ul>
+      <li>
+        <strong>Fast</strong>: one quick pass, for many files.
+      </li>
+      <li>
+        <strong>Default</strong>: ranks every layout and filter strategy; the right choice for most.
+      </li>
+      <li>
+        <strong>Max</strong>: tries every combination, for the last few bytes.
+      </li>
+    </ul>
+    <h2>Questions</h2>
+    <details>
+      <summary>Does it remove metadata?</summary>
+      <p>
+        Text, time and Exif chunks are removed. Color profile, gamma and resolution are kept, so
+        colors look the same.
+      </p>
+    </details>
+    <details>
+      <summary>Should I use lossy mode instead?</summary>
+      <p>
+        For photographs and screenshots shown on the web, <a href="/lossy-png/">lossy PNG</a> is
+        often three times smaller. Keep lossless for images that will be edited again.
+      </p>
+    </details>
+  </div>
+</Base>

@@ -1,0 +1,39 @@
+---
+import Tool from "../components/Tool.svelte";
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Convert PNG, BMP, QOI, Netpbm and TGA images"
+  description="Convert images between PNG, BMP, QOI, Netpbm (PBM, PGM, PPM, PAM) and TGA in your browser, with every pixel kept. Free, private and open source."
+>
+  <h1>Convert images</h1>
+  <p class="lede">Between PNG, BMP, QOI, Netpbm and TGA, with every pixel kept.</p>
+
+  <Tool client:load initialTarget="bmp" />
+
+  <div class="prose">
+    <h2>Formats</h2>
+    <ul>
+      <li>
+        <strong>PNG</strong>: written as small as it gets, losslessly or with lossy mode.
+      </li>
+      <li>
+        <strong>BMP</strong>: palettes, 16/24/32-bit, bit fields and RLE when reading.
+      </li>
+      <li>
+        <strong>QOI</strong>: the Quite OK Image format, fast to read and write.
+      </li>
+      <li>
+        <strong>Netpbm</strong>: PBM, PGM, PPM and PAM, 8 and 16-bit.
+      </li>
+      <li>
+        <strong>TGA</strong>: true color, gray and color-mapped, with RLE.
+      </li>
+    </ul>
+    <p>
+      Each encoder picks the smallest layout that keeps every pixel, such as a palette or gray when
+      the image allows it.
+    </p>
+  </div>
+</Base>

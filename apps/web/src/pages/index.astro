@@ -1,0 +1,53 @@
+---
+import Tool from "../components/Tool.svelte";
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Compress and convert images in your browser"
+  description="Tiny, fast, private image compression and conversion. Make PNGs smaller without changing a pixel, or much smaller with lossy mode, and convert between PNG, BMP, QOI, Netpbm and TGA. Your images never leave your device."
+>
+  <h1>Tiny. Fast. Private.</h1>
+  <p class="lede">Compress and convert images in your browser. They never leave your device.</p>
+
+  <Tool client:load />
+
+  <div class="prose">
+    <h2>What it does</h2>
+    <ul>
+      <li>
+        <a href="/compress-png/">Compresses PNG</a> without changing a single pixel: every result is
+        decoded and compared with the original.
+      </li>
+      <li>
+        <a href="/lossy-png/">Lossy PNG</a> reduces an image to at most 256 colors where you cannot
+        tell the difference, often a third of the size.
+      </li>
+      <li>
+        <a href="/convert/">Converts</a> between PNG, BMP, QOI, Netpbm (PBM, PGM, PPM, PAM) and TGA.
+      </li>
+      <li>Compares the result with the original side by side, zoomed in to the pixel.</li>
+    </ul>
+
+    <h2>Questions</h2>
+    <details>
+      <summary>Are my images uploaded?</summary>
+      <p>
+        No. The converter is WebAssembly that runs on your device, and the page's security policy
+        forbids it from sending data to any other address. Once the page has loaded, it keeps
+        working offline.
+      </p>
+    </details>
+    <details>
+      <summary>Is it free?</summary>
+      <p>Yes, with no limits on size or number of files, and open source under the MIT license.</p>
+    </details>
+    <details>
+      <summary>Is there a command-line version?</summary>
+      <p>
+        Yes: <code>npx @rupamotion/image</code> runs the same engine in your terminal, and the
+        <code>@rupamotion/image</code> package brings it to Node and the browser.
+      </p>
+    </details>
+  </div>
+</Base>

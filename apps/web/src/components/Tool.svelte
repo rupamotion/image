@@ -8,24 +8,47 @@ import {
   formats,
   type Mode,
 } from "@rupamotion/image";
+import { onMount } from "svelte";
+import Compare, { type Views } from "./Compare.svelte";
+
+type Props = {
+  /** Output format selected at first. */
+  initialTarget?: Format;
+  /** PNG mode selected at first. */
+  initialMode?: Mode;
+};
+
+let { initialTarget = "png", initialMode = "lossless" }: Props = $props();
+
+type Output = { url: string; name: string; size: number; format: FormatInfo; blob: Blob };
 
 type Row = {
   id: number;
   file: File;
   source: FormatInfo | undefined;
   status: "working" | "done" | "error";
-  output?: { url: string; name: string; size: number; format: FormatInfo };
+  output?: Output;
   error?: string;
+  /** Browser-viewable versions for the preview, made when first needed. */
+  views?: { before?: Promise<string>; after?: Promise<string> };
 };
 
+/** Formats browsers show without help; others are previewed as PNG. */
+const VIEWABLE = new Set<Format>(["png", "bmp", "jpeg", "gif", "webp", "avif", "ico"]);
+
 let formatList = $state<FormatInfo[]>([]);
-let target = $state<Format>("png");
+// Pages pass fixed values: only the first one is wanted.
+// svelte-ignore state_referenced_locally
+let target = $state<Format>(initialTarget);
 let effort = $state<Effort>("default");
-let mode = $state<Mode>("lossless");
+// svelte-ignore state_referenced_locally
+let mode = $state<Mode>(initialMode);
 let quality = $state(80);
 let rows = $state<Row[]>([]);
 let dragging = $state(false);
 let loadError = $state<string | null>(null);
+/** The row shown in the preview, while it is open. */
+let previewed = $state<Row | null>(null);
 let nextId = 0;
 
 const writable = $derived(formatList.filter((f) => f.encode));
@@ -36,10 +59,13 @@ const readable = $derived(
     .join(", "),
 );
 
-formats().then(
-  (list) => (formatList = list),
-  (e) => (loadError = message(e)),
-);
+onMount(() => {
+  formats().then(
+    (list) => (formatList = list),
+    (e) => (loadError = message(e)),
+  );
+  return clear;
+});
 
 function message(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -61,8 +87,27 @@ function stem(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+/** A URL the browser can show for `blob` in `format`. */
+async function viewable(blob: Blob, format: Format | undefined): Promise<string> {
+  if (format && VIEWABLE.has(format)) return URL.createObjectURL(blob);
+  const png = await convert(new Uint8Array(await blob.arrayBuffer()), "png", {
+    from: format,
+    effort: "fast",
+  });
+  return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+}
+
+/** Frees a row's preview URLs, on one side or both. */
+function dropViews(row: Row, side?: "before" | "after") {
+  for (const which of side ? [side] : (["before", "after"] as const)) {
+    void row.views?.[which]?.then(URL.revokeObjectURL, () => {});
+    if (row.views) row.views[which] = undefined;
+  }
+}
+
 async function run(row: Row) {
   if (row.output) URL.revokeObjectURL(row.output.url);
+  dropViews(row, "after");
   row.output = undefined;
   row.error = undefined;
   row.status = "working";
@@ -77,9 +122,10 @@ async function run(row: Row) {
       effort,
       ...(lossy ? { mode, quality } : {}),
     });
-    const url = URL.createObjectURL(new Blob([encoded], { type: format.mime }));
+    const blob = new Blob([encoded], { type: format.mime });
+    const url = URL.createObjectURL(blob);
     const name = `${stem(row.file.name)}.${format.extensions[0]}`;
-    row.output = { url, name, size: encoded.length, format };
+    row.output = { url, name, size: encoded.length, format, blob };
     row.status = "done";
   } catch (e) {
     row.error = message(e);
@@ -88,9 +134,14 @@ async function run(row: Row) {
 }
 
 function add(files: FileList | null | undefined) {
-  for (const file of files ?? []) {
+  const list = [...(files ?? [])];
+  for (const file of list) {
     rows.unshift({ id: nextId++, file, source: undefined, status: "working" });
-    void run(rows[0]);
+    const row = rows[0];
+    void run(row).then(() => {
+      // A single file opens its preview as soon as it is ready.
+      if (list.length === 1 && row.status === "done" && rows.includes(row)) previewed = row;
+    });
   }
 }
 
@@ -99,8 +150,25 @@ function retarget() {
 }
 
 function clear() {
-  for (const row of rows) if (row.output) URL.revokeObjectURL(row.output.url);
+  previewed = null;
+  for (const row of rows) {
+    if (row.output) URL.revokeObjectURL(row.output.url);
+    dropViews(row);
+  }
   rows = [];
+}
+
+/** Both sides of a row's preview, converted for viewing where needed. */
+function views(row: Row): Promise<Views> {
+  const output = row.output;
+  if (!output) return Promise.reject(new Error("the file is not ready"));
+  row.views ??= {};
+  row.views.before ??= viewable(row.file, row.source?.id);
+  row.views.after ??= viewable(output.blob, output.format.id);
+  return Promise.all([row.views.before, row.views.after]).then(([before, after]) => ({
+    before,
+    after,
+  }));
 }
 
 function formatSize(bytes: number): string {
@@ -122,13 +190,7 @@ function onDrop(event: DragEvent) {
 }
 </script>
 
-<main>
-  <header>
-    <p class="brand">Rupamotion Image</p>
-    <h1>Tiny. Fast. Private.</h1>
-    <p class="lede">Image tools that never leave your device.</p>
-  </header>
-
+<div class="tool">
   <div class="toolbar">
     <div class="controls">
       <label>
@@ -219,53 +281,47 @@ function onDrop(event: DragEvent) {
               {formatSize(row.output.size)}
               <span class="change">{change(row.file.size, row.output.size)}</span>
             </span>
-            <a class="download" href={row.output.url} download={row.output.name}>Download</a>
+            <span class="actions">
+              <button type="button" class="link preview" onclick={() => (previewed = row)}>
+                Preview
+              </button>
+              <a class="download" href={row.output.url} download={row.output.name}>Download</a>
+            </span>
           {/if}
         </li>
       {/each}
     </ul>
   {/if}
 
-  <footer>
-    <p>Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage.</p>
+  <div class="notes">
     <p>PNG to PNG is optimized: a smaller file, exactly the same pixels.</p>
     <p>
       Lossy mode reduces PNG to at most 256 colors where you cannot tell the difference (quality
       80), often a third of the size. Below the chosen quality, the file stays lossless.
     </p>
     {#if readable}
-      <p>Reads and writes {readable}. More formats are coming.</p>
+      <p>Reads and writes {readable}.</p>
     {/if}
-  </footer>
-</main>
+  </div>
+</div>
+
+{#if previewed?.output}
+  {@const row = previewed}
+  {@const output = previewed.output}
+  <Compare
+    title={output.name}
+    beforeLabel={`Original · ${row.source?.name ?? "?"} ${formatSize(row.file.size)}`}
+    afterLabel={`Output · ${output.format.name} ${formatSize(output.size)}`}
+    load={() => views(row)}
+    onclose={() => {
+      if (previewed === row) previewed = null;
+    }}
+  />
+{/if}
 
 <style>
-  main {
-    max-width: 44rem;
-    margin: 0 auto;
-    padding: 4rem 1.5rem 3rem;
-  }
-
-  .brand {
-    margin: 0;
-    font-size: 0.875rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent);
-  }
-
-  h1 {
-    margin: 0.25rem 0 0;
-    font-size: clamp(2rem, 6vw, 3rem);
-    line-height: 1.1;
-    letter-spacing: -0.02em;
-  }
-
-  .lede {
-    margin: 0.5rem 0 2rem;
-    font-size: 1.125rem;
-    color: var(--muted);
+  .tool {
+    min-height: 16rem;
   }
 
   .toolbar {
@@ -386,18 +442,31 @@ function onDrop(event: DragEvent) {
     font-weight: 600;
   }
 
+  .actions {
+    display: flex;
+    gap: 1rem;
+  }
+
+  .preview {
+    padding: 0;
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
   .download {
     color: var(--accent);
     font-weight: 600;
   }
 
-  footer {
-    margin-top: 3rem;
+  .notes {
+    margin-top: 1.5rem;
     font-size: 0.875rem;
     color: var(--muted);
   }
 
-  footer p {
+  .notes p {
     margin: 0.25rem 0;
   }
+
 </style>

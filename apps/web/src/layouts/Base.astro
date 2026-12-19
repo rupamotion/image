@@ -1,0 +1,149 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  /** Page title, without the site name. */
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const siteName = "Rupamotion Image";
+const fullTitle = `${title} | ${siteName}`;
+// Absolute links need the public address (SITE at build time).
+const canonical = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+
+const pages = [
+  { href: "/", label: "Compress & convert" },
+  { href: "/compress-png/", label: "Compress PNG" },
+  { href: "/lossy-png/", label: "Lossy PNG" },
+  { href: "/convert/", label: "Convert images" },
+];
+const here = Astro.url.pathname.replace(/\/?$/, "/");
+
+const structured = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: siteName,
+  description,
+  applicationCategory: "MultimediaApplication",
+  operatingSystem: "Any modern browser",
+  browserRequirements: "Requires WebAssembly",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  ...(canonical ? { url: canonical } : {}),
+};
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {canonical && <link rel="canonical" href={canonical} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={siteName} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    {canonical && <meta property="og:url" content={canonical} />}
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <script type="application/ld+json" is:inline set:html={JSON.stringify(structured)} />
+  </head>
+  <body>
+    <nav aria-label="Tools">
+      <a class="brand" href="/">
+        {siteName}
+      </a>
+      <ul>
+        {pages.map((page) => (
+          <li>
+            <a href={page.href} aria-current={page.href === here ? "page" : undefined}>
+              {page.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+    <main>
+      <slot />
+    </main>
+    <footer>
+      <p>
+        Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage: the
+        page is not even allowed to send data anywhere.
+      </p>
+      <p>
+        Open source under the MIT license:
+        <a href="https://github.com/rupamotion/image">github.com/rupamotion/image</a>.
+      </p>
+    </footer>
+  </body>
+</html>
+
+<style>
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.5rem 0;
+  }
+
+  nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.9375rem;
+  }
+
+  nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  nav a:hover,
+  nav a[aria-current="page"] {
+    color: var(--fg);
+  }
+
+  nav .brand {
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  main {
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 1rem;
+  }
+
+  footer {
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 3rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+
+  footer p {
+    margin: 0.25rem 0;
+  }
+
+  footer a {
+    color: inherit;
+  }
+</style>

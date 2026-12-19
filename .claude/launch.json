@@ -4,13 +4,13 @@
     {
       "name": "web-preview",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "web", "preview", "--port", "4173", "--strictPort"],
+      "runtimeArgs": ["--filter", "web", "preview", "--port", "4173"],
       "port": 4173
     },
     {
       "name": "web-dev",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "web", "dev", "--port", "5173", "--strictPort"],
+      "runtimeArgs": ["--filter", "web", "dev", "--port", "5173"],
       "port": 5173
     }
   ]

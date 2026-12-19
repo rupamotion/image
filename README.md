@@ -67,7 +67,7 @@ Decoders are checked against ffmpeg, an independent implementation, on fixtures 
 ```
 crates/        Rust: core, one crate per codec, CLI, WASM bindings
 npm/image/     The @rupamotion/image npm package (JS API + CLI launcher)
-apps/web/      Web app (Vite + Svelte), built on the npm package
+apps/web/      Web app (Astro + Svelte, static), built on the npm package
 fuzz/          cargo-fuzz targets
 xtask/         Build and release automation (cargo xtask)
 docs/          Architecture and decision records

@@ -1,0 +1,11 @@
+// Cloudflare Workers static assets: the built site is served as files, with
+// no Worker code, so requests cost nothing. Deploy with `pnpm --filter web deploy:cloudflare` (needs wrangler).
+{
+  "name": "rupamotion-image",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+  },
+}
