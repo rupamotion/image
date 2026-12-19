@@ -7,10 +7,6 @@
 //! and up-down) to keep the "linear arrangement" cost low: the sum over pairs
 //! of how often they touch times how far apart their indexes are.
 
-use std::collections::HashMap;
-
-use rupamotion_image_core::Image;
-
 /// How often each pair of palette entries touches.
 pub(crate) struct Touches {
     n: usize,
@@ -23,26 +19,33 @@ pub(crate) struct Touches {
     reason = "indexes are below the palette length, at most 256; counts are u64"
 )]
 impl Touches {
-    /// Counts touching pairs of `colors` (as listed) in `image`.
-    pub(crate) fn new(colors: &[[u8; 4]], image: &Image) -> Self {
-        let n = colors.len();
-        let index: HashMap<[u8; 4], usize> =
-            colors.iter().enumerate().map(|(i, &c)| (c, i)).collect();
-        let width = usize::try_from(image.width()).unwrap_or(0).max(1);
-        let ids: Vec<usize> = image
-            .data()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|p| index.get(p).copied().unwrap_or(0))
-            .collect();
+    /// Counts touching pairs in an image `width` pixels wide whose pixels are
+    /// given as indexes into a list of `n` colors.
+    pub(crate) fn new(n: usize, ids: &[u8], width: usize) -> Self {
+        let width = width.max(1);
         let mut weights = vec![0_u64; n * n];
         for (i, &a) in ids.iter().enumerate() {
             let right = if (i + 1) % width != 0 { ids.get(i + 1) } else { None };
             for &b in right.into_iter().chain(ids.get(i + width)) {
-                if a != b {
+                let (a, b) = (usize::from(a), usize::from(b));
+                if a != b && a < n && b < n {
                     weights[a * n + b] += 1;
                     weights[b * n + a] += 1;
+                }
+            }
+        }
+        Self { n, weights }
+    }
+
+    /// The same counts for the colors listed in another order: entry `i` of
+    /// the result is entry `order[i]` here.
+    pub(crate) fn reordered(&self, order: &[usize]) -> Self {
+        let n = order.len();
+        let mut weights = vec![0_u64; n * n];
+        for (i, &a) in order.iter().enumerate() {
+            for (j, &b) in order.iter().enumerate() {
+                if a < self.n && b < self.n {
+                    weights[i * n + j] = self.weight(a, b);
                 }
             }
         }

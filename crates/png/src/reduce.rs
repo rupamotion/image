@@ -112,8 +112,51 @@ pub(crate) struct Analysis {
     wide: bool,
     gray: bool,
     alpha: Alpha,
-    /// Distinct RGBA colors with their counts, if 256 or fewer (8-bit only).
-    colors: Option<Vec<([u8; 4], usize)>>,
+    /// Distinct RGBA colors with their counts, in order of first appearance,
+    /// if 256 or fewer (8-bit only).
+    colors: Option<Colors>,
+    /// With `colors`: each pixel's color, as an index into `colors`.
+    ids: Vec<u8>,
+}
+
+/// Distinct colors with their pixel counts.
+type Colors = Vec<([u8; 4], usize)>;
+
+/// Slots in a [`ColorTable`]: four per color at most, so probes stay short.
+const COLOR_SLOTS: usize = 1024;
+
+/// Indexes of up to 256 colors by color: open addressing over a small table,
+/// far quicker than a general hash map for a lookup per pixel.
+struct ColorTable {
+    /// (color, index + 1), with 0 for an empty slot.
+    slots: Vec<(u32, u16)>,
+}
+
+impl ColorTable {
+    fn new() -> Self {
+        Self { slots: vec![(0, 0); COLOR_SLOTS] }
+    }
+
+    /// The index of `color`, given `next` if it is new; None once the table
+    /// holds 256 colors and `color` is not one of them.
+    fn index(&mut self, color: [u8; 4], next: usize) -> Option<usize> {
+        let key = u32::from_le_bytes(color);
+        let mut slot = usize::try_from(key.wrapping_mul(0x9E37_79B1) >> 22).unwrap_or(0);
+        loop {
+            match self.slots.get_mut(slot % COLOR_SLOTS) {
+                Some(&mut (k, index)) if index != 0 && k == key => {
+                    return Some(usize::from(index) - 1);
+                }
+                Some(entry) if entry.1 == 0 => {
+                    let index = u16::try_from(next).ok().filter(|&i| i < 256)?;
+                    *entry = (key, index + 1);
+                    return Some(next);
+                }
+                Some(_) => slot = slot.wrapping_add(1),
+                None => return None,
+            }
+        }
+    }
 }
 
 /// Which PNG color types the result may use.
@@ -172,28 +215,35 @@ pub(crate) fn analyze(image: &Image) -> Result<Analysis> {
         alpha = Alpha::Full;
     }
 
-    let colors = if wide {
-        None
-    } else {
-        // Colors in order of first appearance, so palette plans never depend on
-        // the hash map's random order.
-        let mut slots: HashMap<[u8; 4], usize> = HashMap::new();
-        let mut colors: Vec<([u8; 4], usize)> = Vec::new();
-        let mut fits = true;
-        for &pixel in canonical.data().as_chunks::<4>().0 {
-            let slot = *slots.entry(pixel).or_insert(colors.len());
-            match colors.get_mut(slot) {
-                Some((_, count)) => *count = count.saturating_add(1),
-                None => colors.push((pixel, 1)),
-            }
-            if colors.len() > 256 {
-                fits = false;
-                break;
-            }
+    let (colors, ids) = if wide { (None, Vec::new()) } else { distinct_colors(&canonical)? };
+    Ok(Analysis { canonical, wide, gray, alpha, colors, ids })
+}
+
+/// The distinct colors of an RGBA8 image in order of first appearance, with
+/// their counts and each pixel's index among them, if there are 256 or fewer.
+fn distinct_colors(image: &Image) -> Result<(Option<Colors>, Vec<u8>)> {
+    let pixels = image.data().as_chunks::<4>().0;
+    let mut table = ColorTable::new();
+    let mut colors: Vec<([u8; 4], usize)> = Vec::new();
+    let mut ids = buffer::try_with_capacity(pixels.len())?;
+    // Neighbors often share a color: the last one is checked first.
+    let mut last = None;
+    for &pixel in pixels {
+        let index = match last {
+            Some((color, index)) if color == pixel => index,
+            _ => match table.index(pixel, colors.len()) {
+                Some(index) => index,
+                None => return Ok((None, Vec::new())),
+            },
+        };
+        last = Some((pixel, index));
+        match colors.get_mut(index) {
+            Some((_, count)) => *count = count.saturating_add(1),
+            None => colors.push((pixel, 1)),
         }
-        fits.then_some(colors)
-    };
-    Ok(Analysis { canonical, wide, gray, alpha, colors })
+        ids.push(u8::try_from(index).unwrap_or(0));
+    }
+    Ok((Some(colors), ids))
 }
 
 /// Smallest gray depth whose levels include every value (8-bit input).
@@ -241,18 +291,25 @@ fn palette_plan(colors: &[([u8; 4], usize)], by_luma: bool) -> Plan {
 /// nearby indexes (see [`crate::reindex`]), in the two ways that each win on
 /// some dithering patterns: Zeng's order refined by swaps, grown from first
 /// appearance, and Zeng's original order grown from `base`'s order (by count).
-fn neighbor_plans(base: &Plan, colors: &[([u8; 4], usize)], image: &Image) -> [Plan; 2] {
+fn neighbor_plans(base: &Plan, colors: &[([u8; 4], usize)], analysis: &Analysis) -> [Plan; 2] {
     let reorder = |list: &[[u8; 4]], order: Vec<usize>| {
         let mut plan = base.clone();
         plan.palette = order.into_iter().filter_map(|i| list.get(i).copied()).collect();
         plan
     };
     let seen: Vec<[u8; 4]> = colors.iter().map(|&(c, _)| c).collect();
-    let touches = Touches::new(&seen, image);
+    let width = usize::try_from(analysis.canonical.width()).unwrap_or(0);
+    let touches = Touches::new(seen.len(), &analysis.ids, width);
     let mut refined = touches.zeng();
     touches.refine(&mut refined, SWAP_REACH);
-    let by_count = Touches::new(&base.palette, image);
+    // `base` lists the same colors by count.
+    let by_count = touches.reordered(&positions(&base.palette, &seen));
     [reorder(&seen, refined), reorder(&base.palette, by_count.zeng_ends())]
+}
+
+/// Where each of `colors` is in `list` (0 if absent).
+fn positions(colors: &[[u8; 4]], list: &[[u8; 4]]) -> Vec<usize> {
+    colors.iter().map(|c| list.iter().position(|l| l == c).unwrap_or(0)).collect()
 }
 
 /// How far apart palette entries may be swapped when refining an order: wider
@@ -299,7 +356,7 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
         let at = plans.len();
         if effort != Effort::Fast {
             if colors.len() > 2 {
-                plans.extend(neighbor_plans(&by_count, colors, &analysis.canonical));
+                plans.extend(neighbor_plans(&by_count, colors, analysis));
             }
             plans.push(palette_plan(colors, true));
         }
@@ -336,6 +393,36 @@ pub(crate) fn scanlines(plan: &Plan, analysis: &Analysis) -> Result<Vec<u8>> {
     let width = usize::try_from(image.width()).unwrap_or(0);
     let height = usize::try_from(image.height()).unwrap_or(0);
     let mut out = buffer::try_zeroed(row_len.checked_mul(height).ok_or(Error::OutOfMemory)?)?;
+    if plan.color == ColorType::Indexed
+        && let Some(colors) = &analysis.colors
+        && analysis.ids.len() == width.saturating_mul(height)
+    {
+        // Pixels are already indexes into the colors as first seen: only
+        // the palette's order differs.
+        let seen: Vec<[u8; 4]> = colors.iter().map(|&(c, _)| c).collect();
+        let mut remap = [0_u8; 256];
+        for (slot, position) in remap.iter_mut().zip(positions(&seen, &plan.palette)) {
+            *slot = u8::try_from(position).unwrap_or(0);
+        }
+        let depth = usize::from(plan.depth);
+        let rows = out.chunks_exact_mut(row_len.max(1)).zip(analysis.ids.chunks(width.max(1)));
+        for (row, ids) in rows {
+            if depth == 8 {
+                for (dst, &id) in row.iter_mut().zip(ids) {
+                    *dst = remap.get(usize::from(id)).copied().unwrap_or(0);
+                }
+                continue;
+            }
+            for (i, &id) in ids.iter().enumerate() {
+                let bit = i * depth;
+                let shift = 8 - depth - bit % 8;
+                if let Some(dst) = row.get_mut(bit / 8) {
+                    *dst |= remap.get(usize::from(id)).copied().unwrap_or(0) << shift;
+                }
+            }
+        }
+        return Ok(out);
+    }
     let index: HashMap<[u8; 4], u8> = plan
         .palette
         .iter()

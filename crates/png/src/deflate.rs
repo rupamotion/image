@@ -12,6 +12,8 @@
     reason = "positions stay below the input length; lengths and distances below 32 KiB"
 )]
 
+use std::sync::Mutex;
+
 use rupamotion_image_core::{Result, buffer};
 
 use crate::huffman::{canonical_codes, code_lengths};
@@ -361,14 +363,50 @@ struct TreeMatcher<'a> {
     previous: (u32, usize, u32),
 }
 
+/// Match-finder tables kept for reuse: allocating them and touching their
+/// memory for the first time costs more than clearing them, most of all with
+/// every core starting finders at once.
+static SPARE_TABLES: Mutex<Vec<Vec<u32>>> = Mutex::new(Vec::new());
+/// Most tables kept: three per core is enough for every finder running at once.
+const SPARE_LIMIT: usize = 3 * 64;
+
+/// A table of `len` empty entries, reused where one is spare.
+fn empty_table(len: usize) -> Vec<u32> {
+    let spare = SPARE_TABLES.lock().ok().and_then(|mut spare| {
+        let at = spare.iter().position(|table| table.capacity() == len)?;
+        Some(spare.swap_remove(at))
+    });
+    let mut table = spare.unwrap_or_default();
+    table.clear();
+    table.resize(len, TREE_NONE);
+    table
+}
+
+/// Keeps `table` for reuse.
+fn spare_table(table: Vec<u32>) {
+    if let Ok(mut spare) = SPARE_TABLES.lock()
+        && spare.len() < SPARE_LIMIT
+    {
+        spare.push(table);
+    }
+}
+
+impl Drop for TreeMatcher<'_> {
+    fn drop(&mut self) {
+        for table in [&mut self.head3, &mut self.head4, &mut self.children] {
+            spare_table(std::mem::take(table));
+        }
+    }
+}
+
 impl<'a> TreeMatcher<'a> {
     fn new(data: &'a [u8], base: usize, max_depth: usize, nice_length: usize) -> Self {
         Self {
             data,
             base,
-            head3: vec![TREE_NONE; 1 << HASH3_BITS],
-            head4: vec![TREE_NONE; 1 << HASH4_BITS],
-            children: vec![TREE_NONE; 2 * WINDOW],
+            head3: empty_table(1 << HASH3_BITS),
+            head4: empty_table(1 << HASH4_BITS),
+            children: empty_table(2 * WINDOW),
             max_depth,
             nice_length,
             previous: (TREE_NONE, 0, 0),
@@ -557,8 +595,7 @@ pub(crate) fn estimate_all(inputs: &[&[u8]], estimator: &Estimator) -> Vec<usize
     let optimal = &estimator.optimal;
     let costs = parallel::map(&samples, |&(input, start, end)| {
         let data = inputs.get(input).copied().unwrap_or_default();
-        let tokens = parse_chunk(data, start, end, optimal);
-        block_bits(&tokens, data.get(start..end).unwrap_or_default())
+        block_bits(&parse_chunk(data, start, end, optimal))
     });
     // Per input: body bits, header bits, samples, bytes covered.
     let mut sums = vec![(0_u64, 0_u64, 0_u64, 0_u64); inputs.len()];
@@ -632,6 +669,16 @@ impl ContextScorer {
             counts: Counts::EMPTY,
             changed: Vec::new(),
         }
+    }
+
+    /// Becomes a copy of `other`, reusing this scorer's memory.
+    pub(crate) fn copy_from(&mut self, other: &Self) {
+        self.data.clone_from(&other.data);
+        self.head.clone_from(&other.head);
+        self.prev.clone_from(&other.prev);
+        self.context_len = other.context_len;
+        self.counts.clone_from(&other.counts);
+        self.changed.clear();
     }
 
     /// Starts over with `context` as the data every candidate follows.
@@ -875,32 +922,104 @@ impl CodeTables {
     }
 
     fn fixed() -> Self {
-        let lit = (0..288).map(|s| match s {
-            0..=143 | 280..=287 => 8,
-            144..=255 => 9,
-            _ => 7,
-        });
-        Self::new(lit.collect(), vec![5; 30])
+        Self::new(FIXED_LIT_LENGTHS.to_vec(), FIXED_DIST_LENGTHS.to_vec())
     }
+}
 
-    /// Bits the tokens take with these codes, excluding any block header.
-    fn data_bits(&self, lit_freqs: &[u32], dist_freqs: &[u32]) -> u64 {
-        let mut bits = 0;
-        for (symbol, &freq) in lit_freqs.iter().enumerate() {
-            let extra = symbol.checked_sub(257).map_or(0, |code| table(&LENGTH_EXTRA, code));
-            bits += u64::from(freq) * u64::from(table(&self.lit_lengths, symbol) + extra);
-        }
-        for (code, &freq) in dist_freqs.iter().enumerate() {
-            bits += u64::from(freq)
-                * u64::from(table(&self.dist_lengths, code) + table(&DIST_EXTRA, code));
-        }
-        bits
+/// Code lengths of the fixed Huffman code (RFC 1951 §3.2.6).
+#[allow(clippy::indexing_slicing, reason = "evaluated at compile time, which checks the bounds")]
+const FIXED_LIT_LENGTHS: [u8; 288] = {
+    let mut lengths = [8; 288];
+    let mut symbol = 144;
+    while symbol < 280 {
+        lengths[symbol] = if symbol < 256 { 9 } else { 7 };
+        symbol += 1;
     }
+    lengths
+};
+const FIXED_DIST_LENGTHS: [u8; 30] = [5; 30];
+
+/// Bits symbols with these frequencies take under these code lengths,
+/// excluding any block header.
+fn data_bits(
+    lit_lengths: &[u8],
+    dist_lengths: &[u8],
+    lit_freqs: &[u32],
+    dist_freqs: &[u32],
+) -> u64 {
+    let mut bits = 0;
+    for (symbol, &freq) in lit_freqs.iter().enumerate() {
+        let extra = symbol.checked_sub(257).map_or(0, |code| table(&LENGTH_EXTRA, code));
+        bits += u64::from(freq) * u64::from(table(lit_lengths, symbol) + extra);
+    }
+    for (code, &freq) in dist_freqs.iter().enumerate() {
+        bits += u64::from(freq) * u64::from(table(dist_lengths, code) + table(&DIST_EXTRA, code));
+    }
+    bits
+}
+
+/// A block's size in each form, in bits.
+struct BlockSizes {
+    /// With its own dynamic code, header included.
+    dynamic: u64,
+    /// The dynamic form's coded symbols alone.
+    dynamic_data: u64,
+    /// With the fixed code.
+    fixed: u64,
+}
+
+/// The sizes `plan_from_frequencies` finds, without building the codes:
+/// cheap enough to price every way of splitting a stream into blocks.
+fn block_sizes(lit_freqs: &[u32; 286], dist_freqs: &[u32; 30]) -> BlockSizes {
+    let mut lit_for_tree = *lit_freqs;
+    let mut dist_for_tree = *dist_freqs;
+    at_least_two(&mut lit_for_tree);
+    at_least_two(&mut dist_for_tree);
+    let lit_lengths = code_lengths(&lit_for_tree, 15);
+    let dist_lengths = code_lengths(&dist_for_tree, 15);
+    let lit_count = lit_lengths.iter().rposition(|&l| l > 0).map_or(257, |i| (i + 1).max(257));
+    let dist_count = dist_lengths.iter().rposition(|&l| l > 0).map_or(1, |i| i + 1);
+    let mut all_lengths = [0_u8; 286 + 30];
+    let lit_part = lit_lengths.get(..lit_count).unwrap_or_default();
+    let dist_part = dist_lengths.get(..dist_count).unwrap_or_default();
+    for (dst, &src) in all_lengths.iter_mut().zip(lit_part.iter().chain(dist_part)) {
+        *dst = src;
+    }
+    let mut cl_freqs = [0_u32; 19];
+    run_lengths(all_lengths.get(..lit_count + dist_count).unwrap_or_default(), |symbol, _| {
+        if let Some(f) = cl_freqs.get_mut(usize::from(symbol)) {
+            *f += 1;
+        }
+    });
+    let cl_lengths = code_lengths(&cl_freqs, 7);
+    let cl_count = CODE_LENGTH_ORDER
+        .iter()
+        .rposition(|&s| table(&cl_lengths, s) > 0)
+        .map_or(4, |i| (i + 1).max(4));
+    let symbols: u64 = (0_u8..19)
+        .zip(&cl_freqs)
+        .map(|(symbol, &freq)| {
+            u64::from(freq)
+                * (u64::from(table(&cl_lengths, usize::from(symbol)))
+                    + u64::from(code_length_extra_bits(symbol)))
+        })
+        .sum();
+    let header_bits = 5 + 5 + 4 + 3 * cl_count as u64 + symbols;
+    let dynamic_data = data_bits(&lit_lengths, &dist_lengths, lit_freqs, dist_freqs);
+    let fixed_data = data_bits(&FIXED_LIT_LENGTHS, &FIXED_DIST_LENGTHS, lit_freqs, dist_freqs);
+    BlockSizes { dynamic: 3 + header_bits + dynamic_data, dynamic_data, fixed: 3 + fixed_data }
 }
 
 /// Code-length symbols for a dynamic header: (symbol, extra bits value).
 fn run_length_encode(lengths: &[u8]) -> Vec<(u8, u8)> {
     let mut out = Vec::new();
+    run_lengths(lengths, |symbol, extra| out.push((symbol, extra)));
+    out
+}
+
+/// Passes each code-length symbol of a dynamic header, with its extra bits
+/// value, to `emit`.
+fn run_lengths(lengths: &[u8], mut emit: impl FnMut(u8, u8)) {
     let mut i = 0;
     while let Some(&value) = lengths.get(i) {
         let run = lengths.get(i..).unwrap_or_default().iter().take_while(|&&l| l == value).count();
@@ -908,26 +1027,27 @@ fn run_length_encode(lengths: &[u8]) -> Vec<(u8, u8)> {
         if value == 0 {
             while left >= 11 {
                 let n = left.min(138);
-                out.push((18, u8::try_from(n - 11).unwrap_or(0)));
+                emit(18, u8::try_from(n - 11).unwrap_or(0));
                 left -= n;
             }
             if left >= 3 {
-                out.push((17, u8::try_from(left - 3).unwrap_or(0)));
+                emit(17, u8::try_from(left - 3).unwrap_or(0));
                 left = 0;
             }
         } else {
-            out.push((value, 0));
+            emit(value, 0);
             left -= 1;
             while left >= 3 {
                 let n = left.min(6);
-                out.push((16, u8::try_from(n - 3).unwrap_or(0)));
+                emit(16, u8::try_from(n - 3).unwrap_or(0));
                 left -= n;
             }
         }
-        out.extend(std::iter::repeat_n((value, 0), left));
+        for _ in 0..left {
+            emit(value, 0);
+        }
         i += run;
     }
-    out
 }
 
 const fn code_length_extra_bits(symbol: u8) -> u32 {
@@ -1017,19 +1137,7 @@ fn plan_from_frequencies(lit_freqs: &[u32; 286], dist_freqs: &[u32; 30]) -> Bloc
         .iter()
         .rposition(|&s| table(&cl_lengths, s) > 0)
         .map_or(4, |i| (i + 1).max(4));
-    let header_bits = 5
-        + 5
-        + 4
-        + 3 * cl_count as u64
-        + header_symbols
-            .iter()
-            .map(|&(s, _)| {
-                u64::from(table(&cl_lengths, usize::from(s))) + u64::from(code_length_extra_bits(s))
-            })
-            .sum::<u64>();
-    let dynamic_bits = 3 + header_bits + dynamic.data_bits(&lit_freqs, &dist_freqs);
-
-    let fixed_bits = 3 + CodeTables::fixed().data_bits(&lit_freqs, &dist_freqs);
+    let sizes = block_sizes(&lit_freqs, &dist_freqs);
     BlockPlan {
         dynamic,
         lit_count,
@@ -1038,8 +1146,8 @@ fn plan_from_frequencies(lit_freqs: &[u32; 286], dist_freqs: &[u32; 30]) -> Bloc
         cl_lengths,
         cl_codes,
         cl_count,
-        dynamic_bits,
-        fixed_bits,
+        dynamic_bits: sizes.dynamic,
+        fixed_bits: sizes.fixed,
     }
 }
 
@@ -1084,6 +1192,7 @@ fn write_block(writer: &mut BitWriter, tokens: &[Token], raw: &[u8], last: bool)
 }
 
 /// Bit costs the shortest-path search uses for each choice.
+#[derive(Clone)]
 struct Costs {
     literal: [f32; 256],
     /// Indexed by match length 0..=258 (only 3.. are used); includes extra bits.
@@ -1324,10 +1433,10 @@ impl Histogram {
         if let Some(eob) = literals.get_mut(END_OF_BLOCK) {
             *eob = 1;
         }
-        let plan = plan_from_frequencies(&literals, &self.distances);
+        let sizes = block_sizes(&literals, &self.distances);
         let chunks = self.raw_len.div_ceil(65535).max(1) as u64;
         let stored = chunks * (3 + 7 + 32) + 8 * self.raw_len as u64;
-        plan.dynamic_bits.min(plan.fixed_bits).min(stored)
+        sizes.dynamic.min(sizes.fixed).min(stored)
     }
 }
 
@@ -1336,48 +1445,78 @@ fn block_cost(tokens: &[Token]) -> u64 {
     Histogram::of(tokens).cost()
 }
 
-/// Splits `prefix[lo..=hi]` (prefix sums of segment histograms) at the point
-/// that lowers the cost most, recursively, and appends block ends to `ends`.
-fn split_blocks(prefix: &[Histogram], lo: usize, hi: usize, ends: &mut Vec<usize>) {
-    let range = |a: usize, b: usize| match (prefix.get(b), prefix.get(a)) {
+/// Costs of token ranges, by (first segment, end segment): splitting a range
+/// prices most of the ranges its halves will price again.
+type CostMemo = std::collections::HashMap<(usize, usize), u64>;
+
+/// The histogram of segments `a..b`, from prefix sums of segment histograms.
+fn range_histogram(prefix: &[Histogram], a: usize, b: usize) -> Histogram {
+    match (prefix.get(b), prefix.get(a)) {
         (Some(end), Some(start)) => end.minus(start),
         _ => Histogram::EMPTY,
-    };
-    let whole = range(lo, hi).cost();
-    let best = (lo + 1..hi).map(|mid| (range(lo, mid).cost() + range(mid, hi).cost(), mid)).min();
+    }
+}
+
+/// The cost of segments `a..b` as one block.
+fn range_cost(prefix: &[Histogram], memo: &mut CostMemo, a: usize, b: usize) -> u64 {
+    *memo.entry((a, b)).or_insert_with(|| range_histogram(prefix, a, b).cost())
+}
+
+/// Splits `prefix[lo..=hi]` (prefix sums of segment histograms) at the point
+/// that lowers the cost most, recursively, and appends block ends to `ends`.
+fn split_blocks(
+    prefix: &[Histogram],
+    memo: &mut CostMemo,
+    lo: usize,
+    hi: usize,
+    ends: &mut Vec<usize>,
+) {
+    let whole = range_cost(prefix, memo, lo, hi);
+    let best = (lo + 1..hi)
+        .map(|mid| (range_cost(prefix, memo, lo, mid) + range_cost(prefix, memo, mid, hi), mid))
+        .min();
     match best {
         Some((cost, mid)) if cost < whole => {
-            split_blocks(prefix, lo, mid, ends);
-            split_blocks(prefix, mid, hi, ends);
+            split_blocks(prefix, memo, lo, mid, ends);
+            split_blocks(prefix, memo, mid, hi, ends);
         }
         _ => ends.push(hi),
     }
 }
 
-/// Splits `tokens` where new Huffman codes pay for their headers, as blocks
-/// of (tokens, histogram).
-fn split_tokens(tokens: &[Token], segment: usize) -> Vec<(Vec<Token>, Histogram)> {
-    let segments: Vec<&[Token]> = tokens.chunks(segment.max(1)).collect();
+/// Tokens split into blocks where new Huffman codes pay for their headers.
+struct Split {
+    /// Each block's tokens and symbol counts, in order.
+    blocks: Vec<(Vec<Token>, Histogram)>,
+    /// Bits of all blocks, each in its cheapest form.
+    bits: u64,
+}
+
+/// Splits `tokens` where new Huffman codes pay for their headers (as zopfli
+/// does): top-down, at segment borders.
+fn split_tokens(tokens: &[Token], segment: usize) -> Split {
+    let segment = segment.max(1);
+    let segments: Vec<&[Token]> = tokens.chunks(segment).collect();
     let mut prefix = vec![Histogram::EMPTY];
     for part in &segments {
         let next = prefix.last().map_or(Histogram::EMPTY, |p| p.plus(&Histogram::of(part)));
         prefix.push(next);
     }
+    let mut memo = CostMemo::new();
     let mut ends = Vec::new();
-    split_blocks(&prefix, 0, segments.len(), &mut ends);
+    split_blocks(&prefix, &mut memo, 0, segments.len(), &mut ends);
     let mut blocks = Vec::new();
+    let mut bits = 0;
     let mut lo = 0;
     for hi in ends {
         let first = lo * segment;
         let last = (hi * segment).min(tokens.len());
-        let histogram = match (prefix.get(hi), prefix.get(lo)) {
-            (Some(b), Some(a)) => b.minus(a),
-            _ => Histogram::EMPTY,
-        };
+        bits += range_cost(&prefix, &mut memo, lo, hi);
+        let histogram = range_histogram(&prefix, lo, hi);
         blocks.push((tokens.get(first..last).unwrap_or_default().to_vec(), histogram));
         lo = hi;
     }
-    blocks
+    Split { blocks, bits }
 }
 
 /// A block about to be written: its tokens, symbol counts and input range.
@@ -1405,30 +1544,7 @@ fn deflate_optimal(writer: &mut BitWriter, data: &[u8], optimal: &Optimal) {
     let mut open: Option<Pending> = None;
     for batch in chunks.chunks(BATCH_CHUNKS) {
         let parsed = parallel::map(batch, |&(start, end)| {
-            let tokens = parse_chunk(data, start, end, optimal);
-            let segments: Vec<&[Token]> = tokens.chunks(SEGMENT_TOKENS).collect();
-            let mut prefix = vec![Histogram::EMPTY];
-            for segment in &segments {
-                let next =
-                    prefix.last().map_or(Histogram::EMPTY, |p| p.plus(&Histogram::of(segment)));
-                prefix.push(next);
-            }
-            let mut ends = Vec::new();
-            split_blocks(&prefix, 0, segments.len(), &mut ends);
-            // Blocks as (tokens, histogram), in order.
-            let mut blocks = Vec::new();
-            let mut lo = 0;
-            for hi in ends {
-                let first = lo * SEGMENT_TOKENS;
-                let last = (hi * SEGMENT_TOKENS).min(tokens.len());
-                let histogram = match (prefix.get(hi), prefix.get(lo)) {
-                    (Some(b), Some(a)) => b.minus(a),
-                    _ => Histogram::EMPTY,
-                };
-                blocks.push((tokens.get(first..last).unwrap_or_default().to_vec(), histogram));
-                lo = hi;
-            }
-            (start, blocks)
+            (start, parse_chunk(data, start, end, optimal).blocks)
         });
         for (chunk_start, blocks) in parsed {
             let mut pos = chunk_start;
@@ -1489,8 +1605,8 @@ fn lazy_parse(block: &[u8], offsets: &[usize], matches: &[(u16, u16)]) -> Vec<To
     tokens
 }
 
-/// Near-optimal tokens for one chunk.
-fn parse_chunk(data: &[u8], start: usize, end: usize, optimal: &Optimal) -> Vec<Token> {
+/// Near-optimal tokens for one chunk, split into blocks.
+fn parse_chunk(data: &[u8], start: usize, end: usize, optimal: &Optimal) -> Split {
     let base = start.saturating_sub(optimal.prime.min(WINDOW - 1));
     let mut finder = TreeMatcher::new(data, base, optimal.depth, MAX_MATCH);
     let mut matches = Vec::new();
@@ -1507,14 +1623,15 @@ fn parse_chunk(data: &[u8], start: usize, end: usize, optimal: &Optimal) -> Vec<
 
     let block = data.get(start..end).unwrap_or_default();
     if optimal.passes == 0 {
-        return lazy_parse(block, &offsets, &matches);
+        return split_tokens(&lazy_parse(block, &offsets, &matches), SEGMENT_TOKENS);
     }
     let first = if optimal.lazy_seed {
         Costs::from_tokens(&lazy_parse(block, &offsets, &matches))
     } else {
         Costs::fixed()
     };
-    let refine = |mut costs: Costs| {
+    let refine = |seed: &Costs| {
+        let mut costs = seed.clone();
         let mut best: Option<(u64, Vec<Token>)> = None;
         for _ in 0..optimal.passes {
             let tokens = shortest_path(block, &offsets, &matches, &costs, optimal.long_match);
@@ -1527,36 +1644,28 @@ fn parse_chunk(data: &[u8], start: usize, end: usize, optimal: &Optimal) -> Vec<
                 break;
             }
         }
-        best.map_or_else(Vec::new, |(_, tokens)| tokens)
+        split_tokens(&best.map_or_else(Vec::new, |(_, tokens)| tokens), SEGMENT_TOKENS)
     };
-    let tokens = refine(first);
-    if !optimal.raw_seed {
-        return tokens;
+    // Parses can settle on different models: with `raw_seed`, a second parse
+    // starts from the raw byte statistics, on an idle core where there is
+    // one, and the cheaper one as the blocks will be written wins.
+    let seeds = if optimal.raw_seed { vec![first, Costs::from_raw(block)] } else { vec![first] };
+    let mut splits = parallel::map(&seeds, refine).into_iter();
+    let split = splits.next().unwrap_or(Split { blocks: Vec::new(), bits: 0 });
+    match splits.next() {
+        Some(other) if other.bits < split.bits => other,
+        _ => split,
     }
-    // Parses can settle on different models: compare as the blocks will be written.
-    let split_cost = |tokens: &[Token]| -> u64 {
-        split_tokens(tokens, SEGMENT_TOKENS).iter().map(|(_, h)| h.cost()).sum()
-    };
-    let other = refine(Costs::from_raw(block));
-    if split_cost(&other) < split_cost(&tokens) { other } else { tokens }
 }
 
-/// Bits of `tokens` split into blocks as the final compression would split
-/// them, as (coded data, one block header): a stream whose statistics change
-/// along the way (rows filtered different ways, say) is far cheaper in
-/// several blocks than one code could make it.
-fn block_bits(tokens: &[Token], raw: &[u8]) -> (u64, u64) {
-    let blocks = split_tokens(tokens, SEGMENT_TOKENS);
-    if blocks.len() < 2 {
-        return one_block_bits(tokens, raw);
-    }
-    let (mut body, mut first_header, mut at) = (0, None, 0_usize);
-    for (block, _) in &blocks {
-        let len: usize =
-            block.iter().map(|t| if t.length == 0 { 1 } else { usize::from(t.length) }).sum();
-        let end = at.saturating_add(len).min(raw.len());
-        let (data, header) = one_block_bits(block, raw.get(at..end).unwrap_or_default());
-        at = end;
+/// Bits of a parse split into blocks as the final compression splits it, as
+/// (coded data, one block header): a stream whose statistics change along the
+/// way (rows filtered different ways, say) is far cheaper in several blocks
+/// than one code could make it.
+fn block_bits(split: &Split) -> (u64, u64) {
+    let (mut body, mut first_header) = (0, None);
+    for (_, histogram) in &split.blocks {
+        let (data, header) = histogram_bits(histogram);
         // Headers after the first are paid for as data: they grow with it.
         body += data;
         match first_header {
@@ -1567,20 +1676,22 @@ fn block_bits(tokens: &[Token], raw: &[u8]) -> (u64, u64) {
     (body, first_header.unwrap_or(0))
 }
 
-/// Bits of `tokens` as one block, the cheapest of stored, fixed and dynamic,
-/// split into (coded data, block header).
-fn one_block_bits(tokens: &[Token], raw: &[u8]) -> (u64, u64) {
-    let plan = plan_block(tokens);
-    let (lit_freqs, dist_freqs) = frequencies(tokens);
-    let dynamic_data = plan.dynamic.data_bits(&lit_freqs, &dist_freqs);
-    let chunks = raw.len().div_ceil(65535).max(1) as u64;
-    let stored = chunks * (3 + 7 + 32) + 8 * raw.len() as u64;
-    if stored <= plan.dynamic_bits.min(plan.fixed_bits) {
+/// Bits of a block with these symbols, the cheapest of stored, fixed and
+/// dynamic, split into (coded data, block header).
+fn histogram_bits(histogram: &Histogram) -> (u64, u64) {
+    let mut literals = histogram.literals;
+    if let Some(eob) = literals.get_mut(END_OF_BLOCK) {
+        *eob = 1;
+    }
+    let sizes = block_sizes(&literals, &histogram.distances);
+    let chunks = histogram.raw_len.div_ceil(65535).max(1) as u64;
+    let stored = chunks * (3 + 7 + 32) + 8 * histogram.raw_len as u64;
+    if stored <= sizes.dynamic.min(sizes.fixed) {
         (stored, 0)
-    } else if plan.fixed_bits <= plan.dynamic_bits {
-        (plan.fixed_bits, 0)
+    } else if sizes.fixed <= sizes.dynamic {
+        (sizes.fixed, 0)
     } else {
-        (dynamic_data, plan.dynamic_bits - dynamic_data)
+        (sizes.dynamic_data, sizes.dynamic - sizes.dynamic_data)
     }
 }
 

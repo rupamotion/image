@@ -112,6 +112,8 @@ fn encode_exact(
     } else {
         layouts.rank(&trials, &search)?
     };
+    // Trials that filter alike are compressed once.
+    let ranked = layouts.distinct(&trials, &ranked)?;
     let finals = parallel::map(&ranked, |&i| {
         let trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
         Ok((deflate::zlib(&layouts.stream(*trial, None)?, search.level)?, trial.0))
@@ -143,6 +145,8 @@ struct Layouts {
     filtered: Option<Vec<AllFilters>>,
     /// Per-row choices already made, by trial: some strategies are slow.
     chosen: Mutex<Vec<(Trial, Vec<u8>)>>,
+    /// Estimated sizes already made, by layout and filtered stream.
+    estimated: Mutex<Vec<((usize, Key), usize)>>,
 }
 
 impl Layouts {
@@ -167,7 +171,14 @@ impl Layouts {
         } else {
             None
         };
-        Ok(Self { plans, raws, row_lens, filtered, chosen: Mutex::new(Vec::new()) })
+        Ok(Self {
+            plans,
+            raws,
+            row_lens,
+            filtered,
+            chosen: Mutex::new(Vec::new()),
+            estimated: Mutex::new(Vec::new()),
+        })
     }
 
     fn overhead(&self, index: usize) -> usize {
@@ -201,7 +212,11 @@ impl Layouts {
         if let Some(choices) = self.chosen.lock().ok().and_then(|c| known(&c)) {
             return Ok(choices);
         }
-        let choices = all.choose(trial.1)?;
+        let choices = match trial.1 {
+            // Refine starts from BigEnt's choices, which another trial makes too.
+            Strategy::Refine => all.refine_from(&self.choices(all, (trial.0, Strategy::BigEnt))?),
+            strategy => all.choose(strategy)?,
+        };
         if let Ok(mut chosen) = self.chosen.lock() {
             chosen.push((trial, choices.clone()));
         }
@@ -225,31 +240,56 @@ impl Layouts {
         which: &[usize],
         search: &Search,
     ) -> Result<Vec<(usize, usize)>> {
-        let keys = parallel::map(which, |&i| {
+        // Strategies often choose the same filters: each distinct stream is
+        // estimated once, by the first trial to find it, as soon as its
+        // filters are chosen, so cheap trials are estimated while slow
+        // strategies are still choosing.
+        let claimed = Mutex::new(std::collections::HashSet::new());
+        let found = parallel::map(which, |&i| -> Result<(Key, Option<usize>)> {
             let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
-            self.identify(trial)
+            let key = self.identify(trial)?;
+            let fresh = claimed
+                .lock()
+                .map_err(|_| Error::Internal { reason: "PNG estimate lock" })?
+                .insert((trial.0, key.clone()));
+            if !fresh {
+                return Ok((key, None));
+            }
+            // An earlier round may have estimated this stream already.
+            let known = self.estimated.lock().ok().and_then(|known| {
+                known
+                    .iter()
+                    .find(|((plan, k), _)| *plan == trial.0 && *k == key)
+                    .map(|&(_, size)| size)
+            });
+            if let Some(size) = known {
+                return Ok((key, Some(size)));
+            }
+            let stream = self.stream(trial, Some(&key))?;
+            let size = deflate::estimate_all(&[&stream], search.estimator).first().copied();
+            // Sizes include the palette chunks, so layouts compare by total file size.
+            let size = size.map(|size| size.saturating_add(self.overhead(trial.0)));
+            if let (Some(size), Ok(mut known)) = (size, self.estimated.lock()) {
+                known.push(((trial.0, key.clone()), size));
+            }
+            Ok((key, size))
         });
-        let keys: Vec<Key> = keys.into_iter().collect::<Result<_>>()?;
-        // Strategies often choose the same filters: estimate each distinct stream once.
+        let found = found.into_iter().collect::<Result<Vec<_>>>()?;
+        let mut sizes = std::collections::HashMap::new();
+        for (&i, (key, size)) in which.iter().zip(&found) {
+            if let (Some(trial), Some(size)) = (trials.get(i), size) {
+                sizes.insert((trial.0, key), *size);
+            }
+        }
+        // The first trial of each distinct stream, in the order given.
         let mut seen = std::collections::HashSet::new();
-        let distinct: Vec<(usize, &Key)> = which
+        Ok(which
             .iter()
-            .zip(&keys)
-            .filter(|&(&i, key)| seen.insert((trials.get(i).map(|t| t.0), key)))
-            .map(|(&i, key)| (i, key))
-            .collect();
-        let streams = parallel::map(&distinct, |&(i, key)| {
-            let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
-            self.stream(trial, Some(key))
-        });
-        let streams = streams.into_iter().collect::<Result<Vec<_>>>()?;
-        let inputs: Vec<&[u8]> = streams.iter().map(Vec::as_slice).collect();
-        // Sizes include the palette chunks, so layouts compare by total file size.
-        Ok(deflate::estimate_all(&inputs, search.estimator)
-            .into_iter()
-            .zip(&distinct)
-            .map(|(size, &(i, _))| {
-                (size.saturating_add(self.overhead(trials.get(i).map_or(0, |t| t.0))), i)
+            .zip(&found)
+            .filter_map(|(&i, (key, _))| {
+                let plan = trials.get(i)?.0;
+                let size = *sizes.get(&(plan, key))?;
+                seen.insert((plan, key)).then_some((size, i))
             })
             .collect())
     }
@@ -347,11 +387,7 @@ impl Layouts {
             && let Some(&top) = chosen.first()
             && near.contains(&top)
         {
-            let quick = parallel::map(&near, |&i| {
-                let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
-                Ok(deflate::zlib(&self.stream(trial, None)?, Level::Default)?.len())
-            });
-            let quick = quick.into_iter().collect::<Result<Vec<usize>>>()?;
+            let quick = self.quick_sizes(trials, &near)?;
             let top_quick = near.iter().zip(&quick).find(|&(&i, _)| i == top).map(|(_, &q)| q);
             let clear = top_quick.map_or(0, |q| q.saturating_sub(q / TIE));
             if let Some((&winner, _)) = near
@@ -369,6 +405,59 @@ impl Layouts {
             }
         }
         Ok(chosen)
+    }
+
+    /// For each of `which`, the position in `which` of the first trial whose
+    /// filtered stream is the same (its own position if none is earlier).
+    fn first_alike(&self, trials: &[Trial], which: &[usize]) -> Result<Vec<usize>> {
+        if self.filtered.is_none() {
+            // Telling streams apart would mean filtering them again.
+            return Ok((0..which.len()).collect());
+        }
+        let keys = which
+            .iter()
+            .map(|&i| {
+                let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
+                Ok((trial.0, self.identify(trial)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(keys
+            .iter()
+            .enumerate()
+            .map(|(n, key)| keys.iter().position(|k| k == key).unwrap_or(n))
+            .collect())
+    }
+
+    /// Sizes of each of `which` after a quick compression of its whole
+    /// stream; trials that filter alike are compressed once.
+    fn quick_sizes(&self, trials: &[Trial], which: &[usize]) -> Result<Vec<usize>> {
+        let fresh = self.distinct(trials, which)?;
+        let sizes = parallel::map(&fresh, |&i| {
+            let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
+            Ok(deflate::zlib(&self.stream(trial, None)?, Level::Default)?.len())
+        });
+        let sizes = sizes.into_iter().collect::<Result<Vec<usize>>>()?;
+        let first = self.first_alike(trials, which)?;
+        Ok(first
+            .iter()
+            .map(|&f| {
+                let i = which.get(f).copied();
+                let at = fresh.iter().position(|&t| Some(t) == i);
+                at.and_then(|at| sizes.get(at).copied()).unwrap_or(usize::MAX)
+            })
+            .collect())
+    }
+
+    /// `which` without trials whose filtered stream an earlier one has.
+    fn distinct(&self, trials: &[Trial], which: &[usize]) -> Result<Vec<usize>> {
+        let first = self.first_alike(trials, which)?;
+        Ok(which
+            .iter()
+            .zip(&first)
+            .enumerate()
+            .filter(|&(n, (_, &f))| f == n)
+            .map(|(_, (&i, _))| i)
+            .collect())
     }
 
     /// Length of a layout's filtered stream: its scanlines plus one filter byte per row.
@@ -413,7 +502,7 @@ const SAMPLED_TIED: usize = 4;
 type Trial = (usize, Strategy);
 
 /// What identifies a trial's filtered stream.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
     Choices(Vec<u8>),
     Digest(u64),

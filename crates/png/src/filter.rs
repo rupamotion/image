@@ -209,6 +209,15 @@ pub(crate) struct AllFilters {
     by_type: Vec<Vec<u8>>,
 }
 
+/// One row's `Refine` candidates: the context before the row, matched once,
+/// and the five ways to filter it, each followed by the rows after it.
+struct Candidates {
+    scorer: deflate::ContextScorer,
+    trials: Vec<Vec<u8>>,
+    /// Counts rows, so threads know when their copy of the context is stale.
+    generation: u64,
+}
+
 impl AllFilters {
     pub(crate) fn new(raw: &[u8], row_len: usize, distance: usize) -> Result<Self> {
         let rows = raw.len().checked_div(row_len).unwrap_or(0);
@@ -269,55 +278,90 @@ impl AllFilters {
         Ok(choices)
     }
 
-    /// `Refine`'s choices: see [`Strategy::Refine`]. Large images are refined
-    /// in bands on all cores, each band warmed up on a few rows before it.
-    /// Smaller ones are refined in one go, which is slightly better: other
-    /// trials keep the cores busy meanwhile. Bands depend only on the image
-    /// size, so the result does not depend on the number of cores.
+    /// `Refine`'s choices: see [`Strategy::Refine`].
     fn refine(&self) -> Result<Vec<u8>> {
-        let base = self.choose(Strategy::BigEnt)?;
+        Ok(self.refine_from(&self.choose(Strategy::BigEnt)?))
+    }
+
+    /// `Refine`'s choices, starting from `BigEnt`'s (`base`). Large images
+    /// are refined in bands on all cores, each band warmed up on a few rows
+    /// before it. Smaller ones are refined in one go, which is slightly
+    /// better: other trials keep the cores busy meanwhile. Bands depend only
+    /// on the image size, so the result does not depend on the number of cores.
+    pub(crate) fn refine_from(&self, base: &[u8]) -> Vec<u8> {
         let stream = self.rows.saturating_mul(self.row_len.saturating_add(1));
         let band = if stream <= REFINE_WHOLE { self.rows.max(1) } else { self.rows.div_ceil(8) };
         let starts: Vec<usize> = (0..self.rows).step_by(band.max(1)).collect();
-        let bands = parallel::map(&starts, |&start| self.refine_band(&base, start, band));
-        Ok(bands.concat())
+        let bands = parallel::map(&starts, |&start| self.refine_band(base, start, band));
+        bands.concat()
     }
 
-    /// Refined choices for the `band` rows from `start`.
+    /// Refined choices for the `band` rows from `start`. Rows are refined in
+    /// order, as each sees the choices before it; a row's five candidates are
+    /// scored at once on idle cores.
     fn refine_band(&self, base: &[u8], start: usize, band: usize) -> Vec<u8> {
         let end = start.saturating_add(band).min(self.rows);
         let mut choices = base.to_vec();
-        let mut scorer = deflate::ContextScorer::new();
-        let (mut before, mut trial) = (Vec::new(), Vec::new());
-        for r in start.saturating_sub(REFINE_WARM_UP)..end {
-            // The rows before are matched once; each candidate is scored with
-            // the rows after it, which can match into it.
-            before.clear();
-            for q in r.saturating_sub(REFINE_BEFORE)..r {
-                self.push_row(&mut before, &choices, q);
-            }
-            let skip = before.len().saturating_sub(REFINE_BYTES);
-            scorer.set_context(before.get(skip..).unwrap_or_default());
-            let after = r.saturating_add(REFINE_AFTER).saturating_add(1).min(self.rows);
-            let mut best = (f64::MAX, 0_u8);
-            for kind in 0..5_u8 {
-                trial.clear();
-                trial.push(kind);
-                trial.extend_from_slice(self.row(kind, r));
-                let limit = trial.len().saturating_add(REFINE_BYTES / 2);
-                for q in r.saturating_add(1)..after {
-                    self.push_row(&mut trial, &choices, q);
+        let mut next = start.saturating_sub(REFINE_WARM_UP);
+        let mut current = None;
+        let mut before = Vec::new();
+        let row = Candidates {
+            scorer: deflate::ContextScorer::new(),
+            trials: vec![Vec::new(); 5],
+            generation: 0,
+        };
+        parallel::lockstep(
+            row,
+            5,
+            || (0, deflate::ContextScorer::new()),
+            |row: &Candidates, (seen, scorer): &mut (u64, deflate::ContextScorer), kind| {
+                // Each thread copies a row's context once, then scores from it.
+                if *seen != row.generation {
+                    scorer.copy_from(&row.scorer);
+                    *seen = row.generation;
                 }
-                trial.truncate(limit);
-                let bits = scorer.bits_with(&trial);
-                if bits < best.0 {
-                    best = (bits, kind);
+                row.trials.get(kind).map_or(f64::MAX, |trial| scorer.bits_with(trial))
+            },
+            |row, scores| {
+                if let (Some(r), Some(scores)) = (current, scores) {
+                    let mut best = (f64::MAX, 0_u8);
+                    for (kind, &bits) in (0..5_u8).zip(&scores) {
+                        if bits < best.0 {
+                            best = (bits, kind);
+                        }
+                    }
+                    if let Some(choice) = choices.get_mut(r) {
+                        *choice = best.1;
+                    }
                 }
-            }
-            if let Some(choice) = choices.get_mut(r) {
-                *choice = best.1;
-            }
-        }
+                if next >= end {
+                    return false;
+                }
+                let r = next;
+                (next, current) = (r.saturating_add(1), Some(r));
+                // The rows before are matched once; each candidate is scored
+                // with the rows after it, which can match into it.
+                before.clear();
+                for q in r.saturating_sub(REFINE_BEFORE)..r {
+                    self.push_row(&mut before, &choices, q);
+                }
+                let skip = before.len().saturating_sub(REFINE_BYTES);
+                row.scorer.set_context(before.get(skip..).unwrap_or_default());
+                let after = r.saturating_add(REFINE_AFTER).saturating_add(1).min(self.rows);
+                for (kind, trial) in (0..5_u8).zip(&mut row.trials) {
+                    trial.clear();
+                    trial.push(kind);
+                    trial.extend_from_slice(self.row(kind, r));
+                    let limit = trial.len().saturating_add(REFINE_BYTES / 2);
+                    for q in r.saturating_add(1)..after {
+                        self.push_row(trial, &choices, q);
+                    }
+                    trial.truncate(limit);
+                }
+                row.generation = row.generation.wrapping_add(1);
+                true
+            },
+        );
         choices.get(start..end).unwrap_or_default().to_vec()
     }
 
