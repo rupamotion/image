@@ -15,6 +15,7 @@ mod lossy;
 mod optimize;
 mod parallel;
 mod reduce;
+mod reindex;
 
 pub use decode::decode;
 pub use encode::{Options, encode};

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor</title>
+<style>
+  body { margin: 0; background: #1e1e2e; color: #cdd6f4; font: 13px/20px Consolas, "Cascadia Mono", monospace; display: flex; height: 100vh; }
+  .tree { width: 230px; background: #181825; padding: 10px 0; font-family: "Segoe UI", sans-serif; color: #a6adc8; }
+  .tree div { padding: 2px 16px; } .tree .on { background: #313244; color: #fff; }
+  .main { flex: 1; display: flex; flex-direction: column; }
+  .tabs { display: flex; background: #181825; font-family: "Segoe UI", sans-serif; }
+  .tabs div { padding: 8px 16px; color: #7f849c; border-right: 1px solid #11111b; }
+  .tabs .on { background: #1e1e2e; color: #cdd6f4; border-top: 2px solid #89b4fa; }
+  .code { display: flex; flex: 1; padding-top: 6px; }
+  .ln { width: 48px; text-align: right; padding-right: 14px; color: #585b70; }
+  pre { margin: 0; flex: 1; font: inherit; }
+  .mini { width: 90px; background: linear-gradient(#1e1e2e 0%, #313244 8%, #1e1e2e 9%, #45475a 14%, #1e1e2e 15%, #313244 30%, #1e1e2e 31%, #45475a 40%, #1e1e2e 41%); opacity: .7; }
+  .status { background: #89b4fa; color: #11111b; font-family: "Segoe UI", sans-serif; padding: 3px 12px; display: flex; gap: 20px; }
+  .k { color: #cba6f7; } .t { color: #f9e2af; } .s { color: #a6e3a1; } .n { color: #fab387; } .c { color: #6c7086; font-style: italic; } .f { color: #89b4fa; } .m { color: #f38ba8; }
+</style>
+</head>
+<body>
+<div class="tree">
+  <div>▾ rupa-image</div><div>&nbsp;&nbsp;▾ crates</div><div>&nbsp;&nbsp;&nbsp;&nbsp;▸ cli</div><div>&nbsp;&nbsp;&nbsp;&nbsp;▸ core</div><div>&nbsp;&nbsp;&nbsp;&nbsp;▾ png</div>
+  <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;deflate.rs</div><div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;encode.rs</div><div class="on">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;filter.rs</div><div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;huffman.rs</div><div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;lib.rs</div>
+  <div>&nbsp;&nbsp;▸ docs</div><div>&nbsp;&nbsp;▸ npm</div><div>&nbsp;&nbsp;Cargo.toml</div><div>&nbsp;&nbsp;README.md</div>
+</div>
+<div class="main">
+  <div class="tabs"><div class="on">filter.rs</div><div>encode.rs</div><div>deflate.rs</div></div>
+  <div class="code">
+<div class="ln">1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>10<br>11<br>12<br>13<br>14<br>15<br>16<br>17<br>18<br>19<br>20<br>21<br>22<br>23<br>24<br>25<br>26</div>
+<pre><span class="c">//! Scanline filters and the strategies that choose them.</span>
+
+<span class="k">use</span> <span class="t">crate</span>::<span class="t">Error</span>;
+
+<span class="c">/// The five PNG filter types, in the order the format numbers them.</span>
+<span class="m">#[derive(Clone, Copy, Debug, PartialEq, Eq)]</span>
+<span class="k">pub enum</span> <span class="t">Filter</span> {
+    <span class="t">None</span> = <span class="n">0</span>,
+    <span class="t">Sub</span> = <span class="n">1</span>,
+    <span class="t">Up</span> = <span class="n">2</span>,
+    <span class="t">Average</span> = <span class="n">3</span>,
+    <span class="t">Paeth</span> = <span class="n">4</span>,
+}
+
+<span class="k">fn</span> <span class="f">paeth</span>(a: <span class="t">u8</span>, b: <span class="t">u8</span>, c: <span class="t">u8</span>) -&gt; <span class="t">u8</span> {
+    <span class="k">let</span> p = <span class="t">i16</span>::<span class="f">from</span>(a) + <span class="t">i16</span>::<span class="f">from</span>(b) - <span class="t">i16</span>::<span class="f">from</span>(c);
+    <span class="k">let</span> (pa, pb, pc) = ((p - <span class="t">i16</span>::<span class="f">from</span>(a)).<span class="f">abs</span>(), (p - <span class="t">i16</span>::<span class="f">from</span>(b)).<span class="f">abs</span>(), (p - <span class="t">i16</span>::<span class="f">from</span>(c)).<span class="f">abs</span>());
+    <span class="k">if</span> pa &lt;= pb &amp;&amp; pa &lt;= pc { a } <span class="k">else if</span> pb &lt;= pc { b } <span class="k">else</span> { c }
+}
+
+<span class="k">pub fn</span> <span class="f">apply</span>(filter: <span class="t">Filter</span>, row: &amp;[<span class="t">u8</span>], prior: &amp;[<span class="t">u8</span>], bpp: <span class="t">usize</span>, out: &amp;<span class="k">mut</span> [<span class="t">u8</span>]) {
+    <span class="k">for</span> i <span class="k">in</span> <span class="n">0</span>..row.<span class="f">len</span>() {
+        <span class="c">// Left and upper-left are zero before the first pixel.</span>
+        out[i] = <span class="f">predict</span>(filter, row, prior, bpp, i);
+    }
+}</pre>
+<div class="mini"></div>
+  </div>
+  <div class="status"><span>main</span><span>Ln 17, Col 9</span><span>UTF-8</span><span>Rust</span></div>
+</div>
+</body>
+</html>

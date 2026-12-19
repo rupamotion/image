@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dashboard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #1f2937; background: #f3f4f6; display: flex; height: 100vh; }
+  nav { width: 220px; background: #111827; color: #d1d5db; padding: 20px 14px; }
+  nav .logo { color: #fff; font-weight: 700; font-size: 17px; margin-bottom: 26px; display: flex; gap: 10px; align-items: center; }
+  nav .logo i { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, #34d399, #3b82f6); display: inline-block; }
+  nav a { display: block; padding: 8px 12px; border-radius: 6px; color: inherit; text-decoration: none; margin-bottom: 2px; }
+  nav a.on { background: #1f2937; color: #fff; }
+  nav small { display: block; margin: 22px 12px 8px; text-transform: uppercase; letter-spacing: .08em; color: #6b7280; font-size: 11px; }
+  main { flex: 1; padding: 24px 30px; overflow: hidden; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; }
+  .btn { background: #2563eb; color: #fff; border: 0; padding: 8px 14px; border-radius: 6px; font: inherit; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 10px; padding: 16px 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08), 0 4px 12px rgba(0,0,0,.04); }
+  .card b { display: block; font-size: 24px; margin: 4px 0; }
+  .up { color: #059669; } .down { color: #dc2626; }
+  .row { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+  .bars { display: flex; align-items: flex-end; gap: 10px; height: 180px; padding-top: 10px; border-bottom: 1px solid #e5e7eb; }
+  .bars div { flex: 1; border-radius: 4px 4px 0 0; background: linear-gradient(#60a5fa, #2563eb); }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid #f0f1f3; }
+  th { color: #6b7280; font-weight: 600; font-size: 12px; }
+  .pill { padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+  .ok { background: #d1fae5; color: #065f46; } .wait { background: #fef3c7; color: #92400e; } .bad { background: #fee2e2; color: #991b1b; }
+  .avatar { width: 22px; height: 22px; border-radius: 50%; display: inline-block; vertical-align: middle; margin-right: 8px; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="logo"><i></i>Northwind</div>
+  <a class="on">Overview</a><a>Orders</a><a>Customers</a><a>Products</a><a>Invoices</a>
+  <small>Reports</small>
+  <a>Revenue</a><a>Retention</a><a>Funnels</a>
+  <small>Settings</small>
+  <a>Team</a><a>Billing</a><a>Integrations</a>
+</nav>
+<main>
+  <header><h1>Overview</h1><button class="btn">+ New report</button></header>
+  <div class="cards">
+    <div class="card">Revenue<b>$48,210</b><span class="up">▲ 12.4%</span> vs last month</div>
+    <div class="card">Orders<b>1,284</b><span class="up">▲ 4.1%</span> vs last month</div>
+    <div class="card">Refunds<b>23</b><span class="down">▼ 2.3%</span> vs last month</div>
+    <div class="card">Conversion<b>3.62%</b><span class="up">▲ 0.4 pt</span> vs last month</div>
+  </div>
+  <div class="row">
+    <div class="card">
+      <strong>Revenue by week</strong>
+      <div class="bars">
+        <div style="height:42%"></div><div style="height:55%"></div><div style="height:48%"></div><div style="height:63%"></div>
+        <div style="height:58%"></div><div style="height:71%"></div><div style="height:66%"></div><div style="height:80%"></div>
+        <div style="height:74%"></div><div style="height:88%"></div><div style="height:83%"></div><div style="height:95%"></div>
+      </div>
+    </div>
+    <div class="card">
+      <strong>Top channels</strong>
+      <table>
+        <tr><th>Channel</th><th>Share</th></tr>
+        <tr><td>Organic search</td><td>41%</td></tr>
+        <tr><td>Direct</td><td>23%</td></tr>
+        <tr><td>Newsletter</td><td>17%</td></tr>
+        <tr><td>Social</td><td>12%</td></tr>
+        <tr><td>Referral</td><td>7%</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <strong>Recent orders</strong>
+    <table>
+      <tr><th>Order</th><th>Customer</th><th>Date</th><th>Total</th><th>Status</th></tr>
+      <tr><td>#10482</td><td><i class="avatar" style="background:#f59e0b"></i>Ada Lovelace</td><td>Dec 18</td><td>$129.00</td><td><span class="pill ok">Paid</span></td></tr>
+      <tr><td>#10481</td><td><i class="avatar" style="background:#8b5cf6"></i>Alan Turing</td><td>Dec 18</td><td>$64.50</td><td><span class="pill wait">Pending</span></td></tr>
+      <tr><td>#10480</td><td><i class="avatar" style="background:#10b981"></i>Grace Hopper</td><td>Dec 17</td><td>$310.20</td><td><span class="pill ok">Paid</span></td></tr>
+      <tr><td>#10479</td><td><i class="avatar" style="background:#ef4444"></i>Edsger Dijkstra</td><td>Dec 17</td><td>$18.00</td><td><span class="pill bad">Refunded</span></td></tr>
+    </table>
+  </div>
+</main>
+</body>
+</html>

@@ -10,6 +10,8 @@ use std::collections::HashMap;
 
 use rupamotion_image_core::{Effort, Error, Image, Limits, PixelFormat, Result, buffer};
 
+use crate::reindex::Touches;
+
 /// PNG color type values (IHDR byte 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorType {
@@ -235,85 +237,27 @@ fn palette_plan(colors: &[([u8; 4], usize)], by_luma: bool) -> Plan {
     }
 }
 
-/// A palette ordered so that colors that often touch get nearby indexes
-/// (after Zeng et al., "An efficient color re-indexing scheme for palette-based
-/// compression"): dithered and photographic palettes then filter and match
-/// far better than sorted by count or brightness.
-#[allow(
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    reason = "indexes are below the palette length, at most 256; counts are u64"
-)]
-fn neighbor_plan(colors: &[([u8; 4], usize)], image: &Image) -> Plan {
-    let n = colors.len();
-    let index: HashMap<[u8; 4], usize> =
-        colors.iter().enumerate().map(|(i, &(c, _))| (c, i)).collect();
-    let width = usize::try_from(image.width()).unwrap_or(0).max(1);
-    let ids: Vec<usize> = image
-        .data()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| index.get(p).copied().unwrap_or(0))
-        .collect();
-    // How often each pair of colors touches, left-right and up-down.
-    let mut touch = vec![0_u64; n * n];
-    for (i, &a) in ids.iter().enumerate() {
-        let right = if (i + 1) % width != 0 { ids.get(i + 1) } else { None };
-        for &b in right.into_iter().chain(ids.get(i + width)) {
-            if a != b {
-                touch[a * n + b] += 1;
-                touch[b * n + a] += 1;
-            }
-        }
-    }
-    // Start from the pair that touches most, then grow the order at whichever
-    // end the next color, the one most tied to those placed, fits better.
-    let (mut first, mut second, mut most) = (0, usize::from(n > 1), 0);
-    for a in 0..n {
-        for b in a + 1..n {
-            if touch[a * n + b] > most {
-                (first, second, most) = (a, b, touch[a * n + b]);
-            }
-        }
-    }
-    let mut order = std::collections::VecDeque::from([first]);
-    if second != first {
-        order.push_back(second);
-    }
-    let mut placed = vec![false; n];
-    let mut ties = vec![0_u64; n];
-    for &p in &order {
-        placed[p] = true;
-        for c in 0..n {
-            ties[c] += touch[p * n + c];
-        }
-    }
-    while order.len() < n {
-        let Some(next) = (0..n).filter(|&c| !placed[c]).max_by_key(|&c| (ties[c], usize::MAX - c))
-        else {
-            break;
-        };
-        // Closeness to each end, counting the nearest few entries most.
-        let pull = |end: &mut dyn Iterator<Item = &usize>| -> u64 {
-            end.take(4).zip([8_u64, 4, 2, 1]).map(|(&p, w)| touch[next * n + p] * w).sum()
-        };
-        let front = pull(&mut order.iter());
-        let back = pull(&mut order.iter().rev());
-        if front > back {
-            order.push_front(next);
-        } else {
-            order.push_back(next);
-        }
-        placed[next] = true;
-        for c in 0..n {
-            ties[c] += touch[next * n + c];
-        }
-    }
-    let mut plan = palette_plan(colors, false);
-    plan.palette = order.into_iter().filter_map(|i| colors.get(i).map(|&(c, _)| c)).collect();
-    plan
+/// `base` with its palette reordered so that colors which often touch get
+/// nearby indexes (see [`crate::reindex`]), in the two ways that each win on
+/// some dithering patterns: Zeng's order refined by swaps, grown from first
+/// appearance, and Zeng's original order grown from `base`'s order (by count).
+fn neighbor_plans(base: &Plan, colors: &[([u8; 4], usize)], image: &Image) -> [Plan; 2] {
+    let reorder = |list: &[[u8; 4]], order: Vec<usize>| {
+        let mut plan = base.clone();
+        plan.palette = order.into_iter().filter_map(|i| list.get(i).copied()).collect();
+        plan
+    };
+    let seen: Vec<[u8; 4]> = colors.iter().map(|&(c, _)| c).collect();
+    let touches = Touches::new(&seen, image);
+    let mut refined = touches.zeng();
+    touches.refine(&mut refined, SWAP_REACH);
+    let by_count = Touches::new(&base.palette, image);
+    [reorder(&seen, refined), reorder(&base.palette, by_count.zeng_ends())]
 }
+
+/// How far apart palette entries may be swapped when refining an order: wider
+/// finds slightly better orders at a cost that grows with it.
+const SWAP_REACH: usize = 16;
 
 /// Lossless plans for the image, most promising first.
 pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Vec<Plan> {
@@ -355,11 +299,7 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
         let at = plans.len();
         if effort != Effort::Fast {
             if colors.len() > 2 {
-                // The greedy order breaks ties by position, and the best seed
-                // differs per image: grow it from first appearance and from count.
-                let counted: Vec<_> = by_count.palette.iter().map(|&c| (c, 0)).collect();
-                plans.push(neighbor_plan(colors, &analysis.canonical));
-                plans.push(neighbor_plan(&counted, &analysis.canonical));
+                plans.extend(neighbor_plans(&by_count, colors, &analysis.canonical));
             }
             plans.push(palette_plan(colors, true));
         }

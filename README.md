@@ -58,7 +58,7 @@ Every encoder picks the smallest layout that keeps every pixel: gray when the im
 
 Lossy PNG (`--lossy`, `--quality`, `mode: "lossy"`) reduces the image to a palette of at most 256 colors with adaptive dithering, chosen and checked against a quality target; images that cannot reach it stay lossless, and lossy output is never larger than lossless.
 
-Lossless PNG output is smaller than oxipng's on most of our benchmark images and on a real photograph, and lossy output beats a popular web service on size and measured quality for the photograph we tried: see [benches/README.md](benches/README.md) for numbers and how to reproduce them. Everything, including the quantizer and the DEFLATE encoder, is our own code under the MIT license.
+Lossless PNG output is smaller than `oxipng -o max`'s, already at the default effort, on each kind of content in our benchmark of real photos, screenshots, graphics and dithered palettes, and lossy output beats a popular web service on size and measured quality for the photograph we tried: see [benches/README.md](benches/README.md) for numbers and how to reproduce them. Everything, including the quantizer and the DEFLATE encoder, is our own code under the MIT license.
 
 Decoders are checked against ffmpeg, an independent implementation, on fixtures it writes, and ffmpeg must read our files back pixel for pixel. Encoders and optimizers are written in-house, since they decide quality and size. Complex decoders use well-tested, fuzzed Rust crates. [docs/architecture.md](docs/architecture.md#key-decisions) explains why.
 

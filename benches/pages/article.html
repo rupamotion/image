@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Article</title>
+<style>
+  body { margin: 0; background: #0f1115; color: #c9d1d9; font: 16px/1.7 Georgia, "Times New Roman", serif; }
+  .top { position: sticky; top: 0; background: rgba(22,27,34,.92); border-bottom: 1px solid #30363d; padding: 12px 40px; font: 600 14px "Segoe UI", sans-serif; color: #e6edf3; display: flex; gap: 24px; }
+  .top span { color: #8b949e; font-weight: 400; }
+  article { max-width: 720px; margin: 36px auto; }
+  h1 { font: 700 34px/1.2 "Segoe UI", sans-serif; color: #f0f6fc; margin: 0 0 8px; }
+  .meta { font: 13px "Segoe UI", sans-serif; color: #8b949e; margin-bottom: 28px; }
+  h2 { font: 600 22px "Segoe UI", sans-serif; color: #f0f6fc; margin-top: 34px; border-bottom: 1px solid #21262d; padding-bottom: 6px; }
+  a { color: #58a6ff; }
+  code { font: 14px Consolas, monospace; background: #161b22; padding: 2px 6px; border-radius: 4px; }
+  pre { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 14px 18px; font: 14px/1.55 Consolas, monospace; overflow: hidden; }
+  .k { color: #ff7b72; } .s { color: #a5d6ff; } .c { color: #8b949e; } .f { color: #d2a8ff; }
+  blockquote { margin: 0; border-left: 4px solid #3b82f6; padding: 4px 18px; color: #9da7b3; background: linear-gradient(90deg, rgba(59,130,246,.08), transparent); }
+</style>
+</head>
+<body>
+<div class="top">Field Notes <span>Compression</span><span>Graphics</span><span>Archive</span></div>
+<article>
+  <h1>How a PNG file gets small</h1>
+  <div class="meta">December 2026 · 9 min read</div>
+  <p>A PNG file stores rows of pixels. Before the rows are compressed, each one is passed through a <em>filter</em> that replaces every byte with its difference from a neighbor. Smooth areas turn into runs of small numbers, which the compressor that follows can describe in very few bits.</p>
+  <p>The compressor is DEFLATE, the same one used by ZIP and gzip. It finds repeated byte sequences, replaces them with references to an earlier copy, and then codes what remains with Huffman codes built for this very file.</p>
+  <h2>Choosing a filter per row</h2>
+  <p>There are five filters, and each row may use a different one. The classic rule picks the filter whose output has the smallest sum of absolute values, which is a fair guess but ignores how the compressor actually works.</p>
+  <pre><span class="k">fn</span> <span class="f">min_sum</span>(row: &amp;[<span class="k">u8</span>]) -&gt; <span class="k">u64</span> {
+    <span class="c">// Treat each byte as a signed difference.</span>
+    row.iter().map(|&amp;b| (b <span class="k">as</span> <span class="k">i8</span>).unsigned_abs() <span class="k">as</span> <span class="k">u64</span>).sum()
+}</pre>
+  <blockquote>A better filter for one row can be a worse one for the file, because the next rows may have copied the earlier pattern.</blockquote>
+  <h2>Palettes and dithering</h2>
+  <p>Images with at most 256 colors can be stored as a palette and one index per pixel. Dithering mixes nearby palette colors to suggest the missing ones, which looks smooth but leaves a fine noise that filters cannot predict. See <a>the follow-up post</a> for numbers.</p>
+</article>
+</body>
+</html>

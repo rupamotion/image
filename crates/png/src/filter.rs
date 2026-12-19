@@ -18,27 +18,42 @@ pub(crate) enum Strategy {
     /// Per row, the filter whose byte pairs have the lowest Shannon entropy.
     BigEnt,
     /// Per row, the filter that actually compresses smallest after the
-    /// previous rows. Slow, and the most accurate.
+    /// previous rows. Slow; can settle early on one filter for the whole image.
     Brute,
+    /// Starts from `BigEnt`'s choices, then per row takes the filter with
+    /// which the row and its neighbors (the rows before as chosen, the rows
+    /// after as `BigEnt` chose) actually compress smallest. Seeing the rows
+    /// after keeps it from settling on a filter that only suits the top of
+    /// the image. Slow.
+    Refine,
 }
 
 /// Previous filtered rows the brute-force strategy compresses each candidate with.
 const BRUTE_CONTEXT_ROWS: usize = 4;
+/// Rows before and after each row that `Refine` compresses it with, and at
+/// most how many bytes before it (half as many after it), for wide images.
+const REFINE_BEFORE: usize = 3;
+const REFINE_AFTER: usize = 2;
+const REFINE_BYTES: usize = 16 * 1024;
+/// Largest filtered stream `Refine` handles in one go, and how many rows
+/// before each band of a larger one it refines first, to warm up.
+const REFINE_WHOLE: usize = 2 << 20;
+const REFINE_WARM_UP: usize = 8;
 
 /// Strategies to try, in order of how often they win.
 pub(crate) fn strategies(low_depth_or_indexed: bool, effort: Effort) -> Vec<Strategy> {
-    use Strategy::{BigEnt, Bigrams, Brute, Entropy, Fixed, MinSum};
+    use Strategy::{BigEnt, Bigrams, Brute, Entropy, Fixed, MinSum, Refine};
     match (effort, low_depth_or_indexed) {
         (Effort::Fast, true) => vec![Fixed(0)],
         (Effort::Fast, false) => vec![MinSum],
-        (Effort::Default, true) => vec![Fixed(0), MinSum, Entropy, BigEnt],
+        (Effort::Default, true) => vec![Fixed(0), MinSum, Entropy, BigEnt, Refine],
         (Effort::Default, false) => {
-            let mut cheap = vec![MinSum, Entropy, Bigrams, BigEnt];
+            let mut cheap = vec![MinSum, Entropy, Bigrams, BigEnt, Refine];
             cheap.extend((0..5).map(Fixed));
             cheap
         }
         _ => {
-            let mut all = vec![MinSum, Entropy, Bigrams, BigEnt, Brute];
+            let mut all = vec![MinSum, Entropy, Bigrams, BigEnt, Brute, Refine];
             all.extend((0..5).map(Fixed));
             all
         }
@@ -223,8 +238,10 @@ impl AllFilters {
 
     /// The filter type `strategy` picks for each row.
     pub(crate) fn choose(&self, strategy: Strategy) -> Result<Vec<u8>> {
-        if let Strategy::Fixed(kind) = strategy {
-            return Ok(vec![kind; self.rows]);
+        match strategy {
+            Strategy::Fixed(kind) => return Ok(vec![kind; self.rows]),
+            Strategy::Refine => return self.refine(),
+            _ => {}
         }
         let mut scratch = Scratch::new()?;
         let mut choices = Vec::with_capacity(self.rows);
@@ -250,6 +267,65 @@ impl AllFilters {
             choices.push(best.1);
         }
         Ok(choices)
+    }
+
+    /// `Refine`'s choices: see [`Strategy::Refine`]. Large images are refined
+    /// in bands on all cores, each band warmed up on a few rows before it.
+    /// Smaller ones are refined in one go, which is slightly better: other
+    /// trials keep the cores busy meanwhile. Bands depend only on the image
+    /// size, so the result does not depend on the number of cores.
+    fn refine(&self) -> Result<Vec<u8>> {
+        let base = self.choose(Strategy::BigEnt)?;
+        let stream = self.rows.saturating_mul(self.row_len.saturating_add(1));
+        let band = if stream <= REFINE_WHOLE { self.rows.max(1) } else { self.rows.div_ceil(8) };
+        let starts: Vec<usize> = (0..self.rows).step_by(band.max(1)).collect();
+        let bands = parallel::map(&starts, |&start| self.refine_band(&base, start, band));
+        Ok(bands.concat())
+    }
+
+    /// Refined choices for the `band` rows from `start`.
+    fn refine_band(&self, base: &[u8], start: usize, band: usize) -> Vec<u8> {
+        let end = start.saturating_add(band).min(self.rows);
+        let mut choices = base.to_vec();
+        let mut scorer = deflate::ContextScorer::new();
+        let (mut before, mut trial) = (Vec::new(), Vec::new());
+        for r in start.saturating_sub(REFINE_WARM_UP)..end {
+            // The rows before are matched once; each candidate is scored with
+            // the rows after it, which can match into it.
+            before.clear();
+            for q in r.saturating_sub(REFINE_BEFORE)..r {
+                self.push_row(&mut before, &choices, q);
+            }
+            let skip = before.len().saturating_sub(REFINE_BYTES);
+            scorer.set_context(before.get(skip..).unwrap_or_default());
+            let after = r.saturating_add(REFINE_AFTER).saturating_add(1).min(self.rows);
+            let mut best = (f64::MAX, 0_u8);
+            for kind in 0..5_u8 {
+                trial.clear();
+                trial.push(kind);
+                trial.extend_from_slice(self.row(kind, r));
+                let limit = trial.len().saturating_add(REFINE_BYTES / 2);
+                for q in r.saturating_add(1)..after {
+                    self.push_row(&mut trial, &choices, q);
+                }
+                trial.truncate(limit);
+                let bits = scorer.bits_with(&trial);
+                if bits < best.0 {
+                    best = (bits, kind);
+                }
+            }
+            if let Some(choice) = choices.get_mut(r) {
+                *choice = best.1;
+            }
+        }
+        choices.get(start..end).unwrap_or_default().to_vec()
+    }
+
+    /// Appends row `q` as filtered by its current choice, with its type byte.
+    fn push_row(&self, out: &mut Vec<u8>, choices: &[u8], q: usize) {
+        let kind = choices.get(q).copied().unwrap_or(0);
+        out.push(kind);
+        out.extend_from_slice(self.row(kind, q));
     }
 
     /// The filtered stream for per-row `choices`, each row prefixed with its type byte.
@@ -278,6 +354,9 @@ pub(crate) fn apply(
         Strategy::Fixed(_) => vec![buffer::try_zeroed(row_len)?],
         _ => (0..5).map(|_| buffer::try_zeroed(row_len)).collect::<Result<_>>()?,
     };
+    // Refining needs every row filtered every way at once; without that
+    // (images too large to hold it), it chooses as `BigEnt` does.
+    let strategy = if strategy == Strategy::Refine { Strategy::BigEnt } else { strategy };
     let mut scratch = match strategy {
         Strategy::Bigrams | Strategy::BigEnt | Strategy::Brute => Some(Scratch::new()?),
         _ => None,
@@ -356,6 +435,7 @@ mod tests {
                 Strategy::Bigrams,
                 Strategy::BigEnt,
                 Strategy::Brute,
+                Strategy::Refine,
                 Strategy::MinSum,
                 Strategy::Entropy,
                 Strategy::Fixed(0),
@@ -395,6 +475,19 @@ mod tests {
                 direct,
                 "{strategy:?}"
             );
+        }
+    }
+
+    #[test]
+    fn refined_choices_are_reversible() {
+        let raw: Vec<u8> =
+            (0..24 * 40).map(|i: u32| ((i * 29) ^ (i / 24 * 13) ^ (i / 7)) as u8).collect();
+        for distance in [1, 3] {
+            let all = super::AllFilters::new(&raw, 24, distance).unwrap();
+            let choices = all.choose(Strategy::Refine).unwrap();
+            assert_eq!(choices.len(), 40);
+            let filtered = all.assemble(&choices).unwrap();
+            assert_eq!(unfilter(&filtered, 24, distance), raw, "distance {distance}");
         }
     }
 

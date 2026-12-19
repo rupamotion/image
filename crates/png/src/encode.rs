@@ -1,6 +1,8 @@
 //! PNG encoding: tries lossless layouts and filter strategies, keeps the
 //! smallest, and checks the result decodes to exactly the input pixels.
 
+use std::sync::Mutex;
+
 use rupamotion_image_core::{Effort, Error, Image, Limits, Result};
 
 use crate::chunk::{Chunk, SIGNATURE, write_chunk};
@@ -139,6 +141,8 @@ struct Layouts {
     /// Every row of every layout under each filter type: strategies then only
     /// choose a filter per row instead of filtering again.
     filtered: Option<Vec<AllFilters>>,
+    /// Per-row choices already made, by trial: some strategies are slow.
+    chosen: Mutex<Vec<(Trial, Vec<u8>)>>,
 }
 
 impl Layouts {
@@ -163,7 +167,7 @@ impl Layouts {
         } else {
             None
         };
-        Ok(Self { plans, raws, row_lens, filtered })
+        Ok(Self { plans, raws, row_lens, filtered, chosen: Mutex::new(Vec::new()) })
     }
 
     fn overhead(&self, index: usize) -> usize {
@@ -182,19 +186,34 @@ impl Layouts {
 
     /// What identifies a trial's filtered stream: its per-row filter choices,
     /// or a hash of the stream.
-    fn identify(&self, (index, strategy): (usize, Strategy)) -> Result<Key> {
-        match self.filtered.as_ref().and_then(|all| all.get(index)) {
-            Some(all) => all.choose(strategy).map(Key::Choices),
-            None => Ok(Key::Digest(digest(&self.apply(index, strategy)?))),
+    fn identify(&self, trial: (usize, Strategy)) -> Result<Key> {
+        match self.filtered.as_ref().and_then(|all| all.get(trial.0)) {
+            Some(all) => self.choices(all, trial).map(Key::Choices),
+            None => Ok(Key::Digest(digest(&self.apply(trial.0, trial.1)?))),
         }
     }
 
+    /// A trial's per-row filter choices, made once.
+    fn choices(&self, all: &AllFilters, trial: (usize, Strategy)) -> Result<Vec<u8>> {
+        let known = |chosen: &[(Trial, Vec<u8>)]| {
+            chosen.iter().find(|(t, _)| *t == trial).map(|(_, c)| c.clone())
+        };
+        if let Some(choices) = self.chosen.lock().ok().and_then(|c| known(&c)) {
+            return Ok(choices);
+        }
+        let choices = all.choose(trial.1)?;
+        if let Ok(mut chosen) = self.chosen.lock() {
+            chosen.push((trial, choices.clone()));
+        }
+        Ok(choices)
+    }
+
     /// A trial's filtered stream, reusing its filter choices when known.
-    fn stream(&self, (index, strategy): (usize, Strategy), key: Option<&Key>) -> Result<Vec<u8>> {
-        match (self.filtered.as_ref().and_then(|all| all.get(index)), key) {
+    fn stream(&self, trial: (usize, Strategy), key: Option<&Key>) -> Result<Vec<u8>> {
+        match (self.filtered.as_ref().and_then(|all| all.get(trial.0)), key) {
             (Some(all), Some(Key::Choices(choices))) => all.assemble(choices),
-            (Some(all), _) => all.assemble(&all.choose(strategy)?),
-            (None, _) => self.apply(index, strategy),
+            (Some(all), _) => all.assemble(&self.choices(all, trial)?),
+            (None, _) => self.apply(trial.0, trial.1),
         }
     }
 
@@ -278,7 +297,8 @@ impl Layouts {
         // call, so they get the final compression as well.
         let mut seen_plans = Vec::new();
         let leaders: Vec<(usize, usize)> = order
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&(_, i)| {
                 let plan = trials.get(i).map(|trial| trial.0);
                 let first = !seen_plans.contains(&plan);
@@ -288,13 +308,74 @@ impl Layouts {
             .collect();
         let best = leaders.first().map_or(0, |&(size, _)| size);
         let tie = best.saturating_add(best / TIE);
-        Ok(leaders
+        let mut chosen: Vec<usize> = leaders
             .iter()
             .enumerate()
             .filter(|&(rank, &(size, _))| rank < search.finalists || size <= tie)
             .take(search.finalists.max(MAX_TIED))
             .map(|(_, &(_, i))| i)
-            .collect())
+            .collect();
+        // Trials of one layout this close are too close to call as well: they
+        // get the final compression too where that is cheap, or at the
+        // highest effort.
+        let affordable = |i: usize| {
+            search.finalists > 1
+                || trials.get(i).is_some_and(|t| self.stream_len(t.0) <= CHEAP_FINAL)
+        };
+        for &(_, i) in order.iter().take_while(|&&(size, _)| size <= tie).take(MAX_TIED) {
+            if affordable(i) && !chosen.contains(&i) {
+                chosen.push(i);
+            }
+        }
+        // Estimates from samples are less sure still: on screenshots, rows
+        // repeat far apart, and filter choices 1 or 2 % apart in the samples
+        // can be 10 % apart in full. A quick compression of the whole stream
+        // overrules the estimate where it disagrees clearly; small differences
+        // in it mean little, as lazy matching ranks filters less well.
+        let sampled = |i: usize| {
+            trials.get(i).is_some_and(|t| !search.estimator.covers(self.stream_len(t.0) / 4))
+        };
+        let sampled_tie = best.saturating_add(best / SAMPLED_TIE);
+        let near: Vec<usize> = order
+            .iter()
+            .take_while(|&&(size, _)| size <= sampled_tie)
+            .map(|&(_, i)| i)
+            .filter(|&i| sampled(i))
+            .take(SAMPLED_TIED)
+            .collect();
+        if near.len() > 1
+            && let Some(&top) = chosen.first()
+            && near.contains(&top)
+        {
+            let quick = parallel::map(&near, |&i| {
+                let &trial = trials.get(i).ok_or(Error::Internal { reason: "PNG trial index" })?;
+                Ok(deflate::zlib(&self.stream(trial, None)?, Level::Default)?.len())
+            });
+            let quick = quick.into_iter().collect::<Result<Vec<usize>>>()?;
+            let top_quick = near.iter().zip(&quick).find(|&(&i, _)| i == top).map(|(_, &q)| q);
+            let clear = top_quick.map_or(0, |q| q.saturating_sub(q / TIE));
+            if let Some((&winner, _)) = near
+                .iter()
+                .zip(&quick)
+                .filter(|&(_, &size)| size < clear)
+                .min_by_key(|&(_, &size)| size)
+            {
+                chosen.retain(|&i| i != winner);
+                chosen.insert(0, winner);
+                if search.finalists == 1 {
+                    // The quick round replaces the estimate's pick.
+                    chosen.retain(|&i| i == winner || !near.contains(&i));
+                }
+            }
+        }
+        Ok(chosen)
+    }
+
+    /// Length of a layout's filtered stream: its scanlines plus one filter byte per row.
+    fn stream_len(&self, index: usize) -> usize {
+        let raw = self.raws.get(index).map_or(0, Vec::len);
+        let row_len = self.row_lens.get(index).copied().unwrap_or(1);
+        raw.saturating_add(raw.checked_div(row_len).unwrap_or(0))
     }
 }
 
@@ -320,6 +401,16 @@ fn digest(bytes: &[u8]) -> u64 {
 const TIE: usize = 100;
 /// Most layouts compressed in full when estimates tie.
 const MAX_TIED: usize = 3;
+/// Filtered streams up to this size are cheap enough to compress in full
+/// whenever their estimates tie.
+const CHEAP_FINAL: usize = 1 << 20;
+/// Sampled estimates within 1/`SAMPLED_TIE` of the best are too close to
+/// call, and the first `SAMPLED_TIED` of them get a quick round.
+const SAMPLED_TIE: usize = 50;
+const SAMPLED_TIED: usize = 4;
+
+/// A layout (by index) and a filter strategy.
+type Trial = (usize, Strategy);
 
 /// What identifies a trial's filtered stream.
 #[derive(PartialEq, Eq, Hash)]

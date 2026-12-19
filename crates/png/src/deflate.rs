@@ -486,7 +486,9 @@ pub fn zlib(data: &[u8], level: Level) -> Result<Vec<u8>> {
 /// final near-optimal compression would.
 pub(crate) struct Estimator {
     optimal: Optimal,
-    /// Samples taken, spread evenly over the data.
+    /// Samples taken, spread evenly over the data. Many small samples
+    /// represent an image better than a few large ones: a screenshot's flat
+    /// areas and text differ too much for a few samples to weigh fairly.
     samples: usize,
     /// Bytes per sample.
     sample_len: usize,
@@ -504,10 +506,10 @@ impl Estimator {
             lazy_seed: true,
             raw_seed: true,
         },
-        samples: 6,
-        sample_len: 64 * 1024,
+        samples: 24,
+        sample_len: 16 * 1024,
     };
-    /// For the highest effort: more and larger samples with full context.
+    /// For the highest effort: more samples, with full context.
     pub(crate) const THOROUGH: Self = Self {
         optimal: Optimal {
             depth: 16,
@@ -517,24 +519,37 @@ impl Estimator {
             lazy_seed: true,
             raw_seed: true,
         },
-        samples: 8,
-        sample_len: 64 * 1024,
+        samples: 32,
+        sample_len: 16 * 1024,
     };
+
+    /// Whether an input of `len` bytes is parsed whole rather than sampled.
+    pub(crate) const fn covers(&self, len: usize) -> bool {
+        let count = if self.samples > 2 { self.samples } else { 2 };
+        let sample_len = if self.sample_len > 1 { self.sample_len } else { 1 };
+        len <= count.saturating_mul(sample_len)
+    }
 }
 
-/// Approximate compressed sizes of `inputs`, for comparing alternatives: a
-/// few evenly spread samples of each are compressed (each with context before
-/// it, as a real compression would see it), so the cost stays small for large
-/// inputs. All samples share the cores.
+/// Large inputs are sampled at least one byte in this many.
+const SAMPLED_SHARE: usize = 16;
+
+/// Approximate compressed sizes of `inputs`, for comparing alternatives:
+/// evenly spread samples of each are compressed (each with context before it,
+/// as a real compression would see it) and split into blocks as the final
+/// compression would, so the cost stays small for large inputs. All samples
+/// share the cores.
 pub(crate) fn estimate_all(inputs: &[&[u8]], estimator: &Estimator) -> Vec<usize> {
     let (count, len) = (estimator.samples.max(2), estimator.sample_len.max(1));
     let mut samples = Vec::new();
     for (input, data) in inputs.iter().enumerate() {
         let total = data.len();
-        if total <= len * count {
+        if estimator.covers(total) {
             // Small enough to parse whole: one sample, with no window to prime twice.
             samples.push((input, 0, total));
         } else {
+            // Large inputs get more samples, to cover at least a fixed share.
+            let count = count.max(total / (len * SAMPLED_SHARE));
             let stride = (total - len) / (count - 1);
             samples.extend((0..count).map(|i| (input, i * stride, i * stride + len)));
         }
@@ -1526,9 +1541,35 @@ fn parse_chunk(data: &[u8], start: usize, end: usize, optimal: &Optimal) -> Vec<
     if split_cost(&other) < split_cost(&tokens) { other } else { tokens }
 }
 
+/// Bits of `tokens` split into blocks as the final compression would split
+/// them, as (coded data, one block header): a stream whose statistics change
+/// along the way (rows filtered different ways, say) is far cheaper in
+/// several blocks than one code could make it.
+fn block_bits(tokens: &[Token], raw: &[u8]) -> (u64, u64) {
+    let blocks = split_tokens(tokens, SEGMENT_TOKENS);
+    if blocks.len() < 2 {
+        return one_block_bits(tokens, raw);
+    }
+    let (mut body, mut first_header, mut at) = (0, None, 0_usize);
+    for (block, _) in &blocks {
+        let len: usize =
+            block.iter().map(|t| if t.length == 0 { 1 } else { usize::from(t.length) }).sum();
+        let end = at.saturating_add(len).min(raw.len());
+        let (data, header) = one_block_bits(block, raw.get(at..end).unwrap_or_default());
+        at = end;
+        // Headers after the first are paid for as data: they grow with it.
+        body += data;
+        match first_header {
+            None => first_header = Some(header),
+            Some(_) => body += header,
+        }
+    }
+    (body, first_header.unwrap_or(0))
+}
+
 /// Bits of `tokens` as one block, the cheapest of stored, fixed and dynamic,
 /// split into (coded data, block header).
-fn block_bits(tokens: &[Token], raw: &[u8]) -> (u64, u64) {
+fn one_block_bits(tokens: &[Token], raw: &[u8]) -> (u64, u64) {
     let plan = plan_block(tokens);
     let (lit_freqs, dist_freqs) = frequencies(tokens);
     let dynamic_data = plan.dynamic.data_bits(&lit_freqs, &dist_freqs);
