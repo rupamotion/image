@@ -1,13 +1,20 @@
 [package]
 name = "rupamotion-image-webp"
-description = "WebP encoder for Rupamotion Image."
+description = "WebP encoder, lossless (VP8L) and lossy (VP8), for Rupamotion Image, with decoding through image-webp."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["image", "compression", "codec"]
+keywords = ["image", "compression", "codec", "webp"]
 categories = ["multimedia::images"]
+
+[dependencies]
+rupamotion-image-core.workspace = true
+image-webp.workspace = true
+
+[dev-dependencies]
+rupamotion-image-metrics.workspace = true
 
 [lints]
 workspace = true

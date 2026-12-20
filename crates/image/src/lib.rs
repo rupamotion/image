@@ -36,7 +36,7 @@ use rupamotion_image_jpeg as jpeg;
 #[cfg(feature = "png")]
 use rupamotion_image_png as png;
 #[cfg(feature = "webp")]
-use rupamotion_image_webp as _;
+use rupamotion_image_webp as webp;
 
 /// Version of this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -98,23 +98,27 @@ const fn jpeg_format(format: Format) -> bool {
     matches!(format, Format::Jpeg) && cfg!(feature = "jpeg")
 }
 
+const fn webp_format(format: Format) -> bool {
+    matches!(format, Format::WebP) && cfg!(feature = "webp")
+}
+
 /// Whether this build can read `format`.
 #[must_use]
 pub const fn can_decode(format: Format) -> bool {
-    basic_format(format) || png_format(format) || jpeg_format(format)
+    basic_format(format) || png_format(format) || jpeg_format(format) || webp_format(format)
 }
 
 /// Whether this build can write `format`.
 #[must_use]
 pub const fn can_encode(format: Format) -> bool {
-    basic_format(format) || png_format(format) || jpeg_format(format)
+    basic_format(format) || png_format(format) || jpeg_format(format) || webp_format(format)
 }
 
 /// Whether [`optimize`] can make files of `format` smaller, losslessly or in
-/// lossy mode: PNG and JPEG.
+/// lossy mode: PNG, JPEG and WebP.
 #[must_use]
 pub const fn can_optimize(format: Format) -> bool {
-    png_format(format) || jpeg_format(format)
+    png_format(format) || jpeg_format(format) || webp_format(format)
 }
 
 /// Decodes an image, detecting its format from the first bytes.
@@ -150,6 +154,8 @@ pub fn decode_as(bytes: &[u8], format: Format, limits: &Limits) -> Result<Image>
         Format::Png => png::decode(bytes, limits),
         #[cfg(feature = "jpeg")]
         Format::Jpeg => jpeg::decode(bytes, limits),
+        #[cfg(feature = "webp")]
+        Format::WebP => webp::decode(bytes, limits),
         _ => {
             let _ = (bytes, limits);
             Err(Error::UnsupportedFormat)
@@ -198,6 +204,12 @@ pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Re
             jpeg_options.effort = options.effort;
             jpeg::encode(image, &jpeg_options)
         }
+        #[cfg(feature = "webp")]
+        Format::WebP => {
+            let mut webp_options = webp::Options::lossless(options.effort);
+            webp_options.quality = options.quality;
+            webp::encode(image, &webp_options)
+        }
         _ => {
             let _ = (image, options);
             Err(Error::UnsupportedFormat)
@@ -233,6 +245,12 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
             }
             None => jpeg::optimize_lossless(bytes, options.effort, options.keep_metadata, limits),
         },
+        #[cfg(feature = "webp")]
+        Format::WebP => {
+            let mut webp_options = webp::Options::lossless(options.effort);
+            webp_options.quality = options.quality;
+            webp::optimize(bytes, &webp_options, options.keep_metadata, limits)
+        }
         _ => {
             let _ = (options, limits);
             Err(Error::UnsupportedFormat)
@@ -270,13 +288,16 @@ mod tests {
         }
         assert!(can_optimize(Format::Png) && !can_optimize(Format::Bmp));
         assert!(can_decode(Format::Jpeg) && can_encode(Format::Jpeg) && can_optimize(Format::Jpeg));
-        assert!(!can_decode(Format::WebP) && !can_encode(Format::WebP));
+        assert!(can_decode(Format::WebP) && can_encode(Format::WebP) && can_optimize(Format::WebP));
+        assert!(!can_decode(Format::Gif) && !can_encode(Format::Gif));
     }
 
     #[test]
     fn converts_through_every_format() {
         let original = decode(b"P6 2 1 255\n\x01\x02\x03\xfa\xfb\xfc", &Limits::default()).unwrap();
-        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png] {
+        for format in
+            [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png, Format::WebP]
+        {
             let encoded = encode(&original, format).unwrap();
             let decoded = decode_as(&encoded, format, &Limits::default()).unwrap();
             assert!(decoded.same_pixels(&original), "{format:?}");
@@ -309,10 +330,10 @@ mod tests {
     #[test]
     fn reports_unknown_and_unsupported() {
         assert_eq!(convert(b"hello", Format::Qoi, &Limits::default()), Err(Error::UnknownFormat));
-        let webp = b"RIFF\0\0\0\0WEBPVP8 ";
-        assert_eq!(convert(webp, Format::Qoi, &Limits::default()), Err(Error::UnsupportedFormat));
+        let gif = b"GIF89a\x01\0\x01\0\0\0\0";
+        assert_eq!(convert(gif, Format::Qoi, &Limits::default()), Err(Error::UnsupportedFormat));
         let image = decode(b"P5 1 1 255\n\0", &Limits::default()).unwrap();
-        assert_eq!(encode(&image, Format::WebP), Err(Error::UnsupportedFormat));
+        assert_eq!(encode(&image, Format::Gif), Err(Error::UnsupportedFormat));
         let bmp = encode(&image, Format::Bmp).unwrap();
         let options = OptimizeOptions::default();
         assert_eq!(optimize(&bmp, &options, &Limits::default()), Err(Error::UnsupportedFormat));

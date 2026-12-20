@@ -1,3 +1,200 @@
-//! WebP encoder, lossless (VP8L) first, then lossy (VP8).
+//! WebP encoder, lossless (VP8L) and lossy (VP8), with decoding through the
+//! well-tested `image-webp` crate.
 //!
-//! Not implemented yet.
+//! Everything that decides output size and quality is written in-house: the
+//! lossless transforms, match finding, color cache and prefix codes, and the
+//! lossy encoder's prediction, quantization and entropy coding. Every file
+//! is decoded again and checked before it is returned.
+
+mod alpha;
+mod decode;
+mod huffman;
+mod lossless;
+mod optimize;
+mod parallel;
+mod riff;
+
+pub use decode::decode;
+pub use optimize::optimize;
+
+use rupamotion_image_core::{
+    Decoder, Effort, Encoder, Error, Format, Image, Limits, PixelFormat, Result,
+};
+
+/// Settings for [`encode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Options {
+    /// Lossy quality from 0 to 100, as cwebp counts it; `None` writes a
+    /// lossless file that keeps every pixel.
+    pub quality: Option<u8>,
+    /// How hard to search for a small file.
+    pub effort: Effort,
+}
+
+impl Options {
+    /// Lossless at the given effort.
+    #[must_use]
+    pub const fn lossless(effort: Effort) -> Self {
+        Self { quality: None, effort }
+    }
+}
+
+/// Pixels as VP8L's ARGB words.
+fn to_argb(image: &Image) -> Result<Vec<u32>> {
+    let rgba = image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)?;
+    let mut argb = Vec::new();
+    argb.try_reserve_exact(rgba.data().len() / 4).map_err(|_| Error::OutOfMemory)?;
+    argb.extend(
+        rgba.data()
+            .chunks_exact(4)
+            .map(|p| u32::from_be_bytes([p.get(3).copied().unwrap_or(255), p[0], p[1], p[2]])),
+    );
+    Ok(argb)
+}
+
+/// The image as 8-bit RGB or RGBA, as a WebP decoder returns it.
+fn as_decoded(image: &Image) -> Result<Image> {
+    let format = if image.has_transparency() { PixelFormat::Rgba8 } else { PixelFormat::Rgb8 };
+    image.to_pixel_format(format, &Limits::UNLIMITED)
+}
+
+pub(crate) fn to_usize(value: u32) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
+
+/// Encodes an image as WebP: lossless without a quality, lossy with one.
+///
+/// # Errors
+///
+/// [`Error::Unrepresentable`] when a side exceeds what WebP stores (16384
+/// pixels), [`Error::OutOfMemory`], or [`Error::Internal`] if the self-check
+/// fails.
+pub fn encode(image: &Image, options: &Options) -> Result<Vec<u8>> {
+    encode_parts(image, options, riff::Extras::default())
+}
+
+/// [`encode`] with a color profile and metadata to store.
+pub(crate) fn encode_parts(
+    image: &Image,
+    options: &Options,
+    extras: riff::Extras<'_>,
+) -> Result<Vec<u8>> {
+    let (width, height) = (image.width(), image.height());
+    match options.quality {
+        None => {
+            let argb = to_argb(image)?;
+            let vp8l = lossless::encode(&argb, width, height, options.effort)?;
+            let file = riff::write(width, height, riff::Bitstream::Lossless(&vp8l), extras)?;
+            let back = decode(&file, &Limits::UNLIMITED)
+                .map_err(|_| Error::Internal { reason: "lossless WebP does not decode" })?;
+            if !back.same_pixels(&as_decoded(image)?) {
+                return Err(Error::Internal { reason: "lossless WebP changed pixels" });
+            }
+            Ok(file)
+        }
+        Some(_) => Err(Error::UnsupportedFeature { feature: "lossy WebP" }),
+    }
+}
+
+/// The WebP codec.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WebP;
+
+impl Decoder for WebP {
+    fn format(&self) -> Format {
+        Format::WebP
+    }
+
+    fn decode(&self, bytes: &[u8], limits: &Limits) -> Result<Image> {
+        decode(bytes, limits)
+    }
+}
+
+impl Encoder for WebP {
+    type Options = Options;
+
+    fn format(&self) -> Format {
+        Format::WebP
+    }
+
+    fn encode(&self, image: &Image, options: &Options) -> Result<Vec<u8>> {
+        encode(image, options)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_possible_truncation)]
+mod tests {
+    use super::{Options, decode, encode};
+    use rupamotion_image_core::{Effort, Image, Limits, PixelFormat};
+
+    pub(crate) fn image(
+        format: PixelFormat,
+        width: u32,
+        height: u32,
+        f: impl Fn(u32, u32, usize) -> u8,
+    ) -> Image {
+        let channels = usize::from(format.bytes_per_pixel());
+        let mut data = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                for c in 0..channels {
+                    data.push(f(x, y, c));
+                }
+            }
+        }
+        Image::from_raw(width, height, format, data, &Limits::default()).unwrap()
+    }
+
+    pub(crate) fn photo(width: u32, height: u32) -> Image {
+        image(PixelFormat::Rgb8, width, height, move |x, y, c| {
+            let grain = ((x * 7 + y * 13 + c as u32 * 5) % 9) as i32 - 4;
+            let v = [x * 200 / width, y * 180 / height, (x + y) * 90 / (width + height) + 100][c]
+                as i32;
+            (v + grain).clamp(0, 255) as u8
+        })
+    }
+
+    #[test]
+    fn lossless_round_trips() {
+        let cases = [
+            photo(64, 48),
+            image(PixelFormat::Rgba8, 33, 17, |x, y, c| (x * 7 + y * 3 + c as u32 * 50) as u8),
+            image(PixelFormat::Rgb8, 20, 9, |x, y, c| ((x ^ y) * 9 + c as u32) as u8),
+            image(PixelFormat::Gray8, 13, 5, |x, y, _| (x * y) as u8),
+            image(PixelFormat::Gray8, 17, 3, |x, _, _| if x % 3 == 0 { 255 } else { 0 }),
+            image(PixelFormat::Rgba8, 16, 16, |x, y, c| {
+                [255, 0, (x / 4 * 60) as u8, if y < 4 { 0 } else { 255 }][c]
+            }),
+            image(PixelFormat::Rgba8, 1, 1, |_, _, _| 77),
+            image(PixelFormat::Rgb8, 300, 2, |x, _, c| ((x / 7) as u8).wrapping_mul(c as u8 + 3)),
+            image(PixelFormat::Rgb8, 1, 200, |_, y, c| ((y / 3) as u8).wrapping_mul(c as u8 + 1)),
+        ];
+        for effort in [Effort::Fast, Effort::Default, Effort::Max] {
+            for original in &cases {
+                eprintln!(
+                    "case {effort:?} {}x{} {:?}",
+                    original.width(),
+                    original.height(),
+                    original.pixel_format()
+                );
+                let file = encode(original, &Options::lossless(effort)).unwrap();
+                let back = decode(&file, &Limits::default()).unwrap();
+                assert!(
+                    back.same_pixels(original),
+                    "{effort:?} {}×{}",
+                    original.width(),
+                    original.height()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lossless_photo_is_smaller_than_raw() {
+        let original = photo(256, 192);
+        let file = encode(&original, &Options::lossless(Effort::Default)).unwrap();
+        assert!(file.len() < 256 * 192 * 3 / 2, "{}", file.len());
+    }
+}

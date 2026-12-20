@@ -27,6 +27,7 @@ lexopt = "0.3"
 png = "0.18"
 # Without `std`: smaller in WebAssembly. The SIMD features only build on their architectures.
 zune-jpeg = { version = "0.5", default-features = false, features = ["x86", "neon"] }
+image-webp = "0.2"
 wasm-bindgen = "0.2"
 
 [workspace.lints.rust]

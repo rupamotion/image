@@ -228,8 +228,10 @@ fn job(
         if !can_encode(to) {
             return Err(format!("writing {} is not supported yet", to.name()).into());
         }
-        if (flags.lossy || flags.quality.is_some()) && !matches!(to, Format::Png | Format::Jpeg) {
-            return Err("--lossy and --quality apply to PNG and JPEG output".into());
+        if (flags.lossy || flags.quality.is_some())
+            && !matches!(to, Format::Png | Format::Jpeg | Format::WebP)
+        {
+            return Err("--lossy and --quality apply to PNG, JPEG and WebP output".into());
         }
         Action::Convert(to)
     };
@@ -450,7 +452,7 @@ mod tests {
         assert!(parse(args(&["info", "a.png", "--to", "qoi"])).is_err());
         assert!(parse(args(&["convert", "a.bmp"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "--to", "nope"])).is_err());
-        assert!(parse(args(&["convert", "a.bmp", "--to", "webp"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "--to", "gif"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "b.bmp", "-o", "c.qoi"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "-o", "c.unknown"])).is_err());
         assert!(parse(args(&["optimize", "a.png"])).is_err(), "needs a destination");
