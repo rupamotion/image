@@ -705,41 +705,17 @@ pub(crate) fn encode(rgba: &Image, settings: Settings) -> Result<Vec<u8>> {
     }
     let planes = yuv::from_rgba(rgba.data(), width as usize, height as usize);
     let index = quality_to_index(settings.quality);
-    let quants = vec![Quant::new(index, 0, 0, LAMBDA_SCALE)];
+    let (segments, quants) = segment(&planes, index, settings.effort);
     let costs = ModeCosts::new();
-    let mut state = State {
-        planes: &planes,
-        recon_y: vec![0; planes.y.len()],
-        recon_u: vec![0; planes.u.len()],
-        recon_v: vec![0; planes.v.len()],
-        probs: COEFF_PROBS,
-        costs: &costs,
-        top_nz: vec![[0; 9]; planes.mbw],
-        left_nz: [0; 9],
-        top_b: vec![[0; 4]; planes.mbw],
-        left_b: [0; 4],
-        full_search: !matches!(settings.effort, Effort::Fast),
-    };
-    let mut mbs = Vec::with_capacity(planes.mbw * planes.mbh);
-    for mby in 0..planes.mbh {
-        state.left_nz = [0; 9];
-        state.left_b = [0; 4];
-        for mbx in 0..planes.mbw {
-            let q = quants[0];
-            mbs.push(state.encode_mb(mbx, mby, 0, &q));
-        }
+    let full_search = !matches!(settings.effort, Effort::Fast);
+    let mut mbs = run_pass(&planes, &segments, &quants, &COEFF_PROBS, &costs, full_search);
+    if !matches!(settings.effort, Effort::Fast) {
+        // Again, pricing tokens with probabilities fitted to the first pass.
+        let (probs, _) = tokens::fit(&token_stats(&mbs, planes.mbw), &COEFF_PROBS);
+        mbs = run_pass(&planes, &segments, &quants, &probs, &costs, full_search);
     }
     // Probabilities fitted to the frame.
-    let mut stats = Stats::default();
-    let mut top = vec![[0_u8; 9]; planes.mbw];
-    let mut left = [0_u8; 9];
-    for (i, mb) in mbs.iter().enumerate() {
-        if i % planes.mbw == 0 {
-            left = [0; 9];
-        }
-        write_mb_tokens(&mut stats, mb, &mut top[i % planes.mbw], &mut left);
-    }
-    let (probs, updated) = tokens::fit(&stats, &COEFF_PROBS);
+    let (probs, updated) = tokens::fit(&token_stats(&mbs, planes.mbw), &COEFF_PROBS);
     let skipped = mbs.iter().filter(|mb| mb.skip).count() as u64;
     let total = mbs.len() as u64;
     let skip_prob =
@@ -769,26 +745,166 @@ pub(crate) fn encode(rgba: &Image, settings: Settings) -> Result<Vec<u8>> {
 }
 
 /// Weight of a bit against squared error, per squared AC step.
-const LAMBDA_SCALE: f32 = 0.05;
+fn lambda_scale() -> f32 {
+    std::env::var("RUPA_LAMBDA").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02)
+}
+
+/// How strongly the quantizer follows each macroblock's activity.
+fn sns_strength() -> f32 {
+    std::env::var("RUPA_SNS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.25)
+}
+
+/// Branch counts of every token in the frame.
+fn token_stats(mbs: &[Mb], mbw: usize) -> Stats {
+    let mut stats = Stats::default();
+    let mut top = vec![[0_u8; 9]; mbw];
+    let mut left = [0_u8; 9];
+    for (i, mb) in mbs.iter().enumerate() {
+        if i % mbw == 0 {
+            left = [0; 9];
+        }
+        write_mb_tokens(&mut stats, mb, &mut top[i % mbw], &mut left);
+    }
+    stats
+}
+
+/// Codes every macroblock in order, pricing tokens with `probs`.
+fn run_pass(
+    planes: &Planes,
+    segments: &[u8],
+    quants: &[Quant],
+    probs: &TokenProbs,
+    costs: &ModeCosts,
+    full_search: bool,
+) -> Vec<Mb> {
+    let mut state = State {
+        planes,
+        recon_y: vec![0; planes.y.len()],
+        recon_u: vec![0; planes.u.len()],
+        recon_v: vec![0; planes.v.len()],
+        probs: *probs,
+        costs,
+        top_nz: vec![[0; 9]; planes.mbw],
+        left_nz: [0; 9],
+        top_b: vec![[0; 4]; planes.mbw],
+        left_b: [0; 4],
+        full_search,
+    };
+    let mut mbs = Vec::with_capacity(planes.mbw * planes.mbh);
+    for mby in 0..planes.mbh {
+        state.left_nz = [0; 9];
+        state.left_b = [0; 4];
+        for mbx in 0..planes.mbw {
+            let s = segments.get(mby * planes.mbw + mbx).copied().unwrap_or(0);
+            let q = quants
+                .get(usize::from(s))
+                .or(quants.first())
+                .copied()
+                .unwrap_or(Quant::new(0, 0, 0, 0.0));
+            mbs.push(state.encode_mb(mbx, mby, s, &q));
+        }
+    }
+    mbs
+}
+
+/// Activity of each macroblock: the log of the mean magnitude of its luma
+/// AC coefficients.
+fn activity(planes: &Planes) -> Vec<f32> {
+    let stride = planes.y_stride();
+    let mut out = Vec::with_capacity(planes.mbw * planes.mbh);
+    for mby in 0..planes.mbh {
+        for mbx in 0..planes.mbw {
+            let mut sum = 0_u64;
+            for b in 0..16 {
+                let (bx, by) = (mbx * 16 + b % 4 * 4, mby * 16 + b / 4 * 4);
+                let diff: [i32; 16] = std::array::from_fn(|k| {
+                    i32::from(planes.y[(by + k / 4) * stride + bx + k % 4])
+                });
+                let c = fdct(&diff);
+                sum += c[1..].iter().map(|v| u64::from(v.unsigned_abs())).sum::<u64>();
+            }
+            out.push(((sum as f32) / 256.0 + 1.0).log2());
+        }
+    }
+    out
+}
+
+/// Splits the macroblocks into up to four segments by activity, each with a
+/// quantizer that follows it: coarser where texture hides the loss, finer
+/// in smooth areas, where it shows.
+fn segment(planes: &Planes, index: i32, effort: Effort) -> (Vec<u8>, Vec<Quant>) {
+    let lambda = lambda_scale();
+    let strength = sns_strength();
+    let single = (vec![0; planes.mbw * planes.mbh], vec![Quant::new(index, 0, 0, lambda)]);
+    if matches!(effort, Effort::Fast) || strength <= 0.0 || planes.mbw * planes.mbh < 4 {
+        return single;
+    }
+    let acts = activity(planes);
+    let mut sorted = acts.clone();
+    sorted.sort_by(f32::total_cmp);
+    let at = |f: f32| sorted[((sorted.len() - 1) as f32 * f) as usize];
+    let mut centers = [at(0.1), at(0.37), at(0.63), at(0.9)];
+    let mut assign = vec![0_u8; acts.len()];
+    for _ in 0..12 {
+        let mut sums = [(0.0_f64, 0_u32); 4];
+        for (a, s) in acts.iter().zip(assign.iter_mut()) {
+            let best = (0..4)
+                .min_by(|&i, &j| (a - centers[i]).abs().total_cmp(&(a - centers[j]).abs()))
+                .unwrap_or(0);
+            *s = best as u8;
+            sums[best].0 += f64::from(*a);
+            sums[best].1 += 1;
+        }
+        for (c, (sum, n)) in centers.iter_mut().zip(sums) {
+            if n > 0 {
+                *c = (sum / f64::from(n)) as f32;
+            }
+        }
+    }
+    let mean = acts.iter().sum::<f32>() / acts.len() as f32;
+    let base_step = f32::from(AC_QUANT[index.clamp(0, 127) as usize]);
+    let indexes: Vec<i32> = centers
+        .iter()
+        .map(|&c| {
+            let target = base_step * (strength * (c - mean)).exp2();
+            (0..128)
+                .min_by(|&i, &j| {
+                    (f32::from(AC_QUANT[i]) - target)
+                        .abs()
+                        .total_cmp(&(f32::from(AC_QUANT[j]) - target).abs())
+                })
+                .unwrap_or(index as usize) as i32
+        })
+        .collect();
+    let quants = indexes.iter().map(|&i| Quant::new(i, 0, 0, lambda)).collect();
+    (assign, quants)
+}
 
 /// The frame with the loop filter level whose decoded result is closest to
 /// the original (by SSIM).
 fn best_filter(frame: &Frame, original: &Image, effort: Effort) -> Result<Vec<u8>> {
-    let index = frame.quants.first().map_or(0, |q| q.index);
-    // Stronger filtering suits coarser quantizers.
-    let center = ((index * 2) / 5).clamp(0, 63);
-    let levels: Vec<i32> = match effort {
-        Effort::Fast => vec![center],
-        Effort::Max => (0..=63).step_by(4).collect(),
-        _ => vec![0, center / 2, center, center * 3 / 2, center * 2],
+    // Stronger filtering suits coarser quantizers: each segment's level is
+    // its quantizer index times a factor (in tenths), searched here.
+    let factors: &[i32] = match effort {
+        Effort::Fast => &[4],
+        Effort::Max => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12],
+        _ => &[0, 2, 4, 6, 8],
     };
+    let levels_for = |f: i32| -> Vec<u8> {
+        frame.quants.iter().map(|q| ((q.index * f + 5) / 10).clamp(0, 63) as u8).collect()
+    };
+    if let [only] = factors {
+        return frame.write(&levels_for(*only));
+    }
     let mut best: Option<(f64, Vec<u8>)> = None;
-    for level in levels {
-        let level = level.clamp(0, 63) as u8;
-        let data = frame.write(&vec![level; frame.quants.len()])?;
-        if levels_len(effort) == 1 {
-            return Ok(data);
+    let mut tried: Vec<Vec<u8>> = Vec::new();
+    for &f in factors {
+        let levels = levels_for(f);
+        if tried.contains(&levels) {
+            continue;
         }
+        let data = frame.write(&levels)?;
+        tried.push(levels);
         let file = crate::riff::write(
             frame.width,
             frame.height,
@@ -802,13 +918,6 @@ fn best_filter(frame: &Frame, original: &Image, effort: Effort) -> Result<Vec<u8
         }
     }
     best.map(|b| b.1).ok_or(Error::Internal { reason: "no loop filter level tried" })
-}
-
-const fn levels_len(effort: Effort) -> usize {
-    match effort {
-        Effort::Fast => 1,
-        _ => 2,
-    }
 }
 
 /// Pixels as 8-bit RGBA, as the encoder reads them.
