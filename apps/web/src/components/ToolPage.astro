@@ -1,0 +1,135 @@
+---
+import { getEntry, render } from "astro:content";
+import { related, toolBySlug } from "../data/tools";
+import Base from "../layouts/Base.astro";
+import Illustration from "./Illustration.astro";
+import Tool from "./Tool.svelte";
+import ToolGrid from "./ToolGrid.astro";
+
+/** A whole tool page: the tool, links to other tools, then its copy and FAQ. */
+interface Props {
+  slug: string;
+}
+
+const { slug } = Astro.props;
+const tool = toolBySlug(slug);
+const entry = await getEntry("tools", slug);
+if (!entry) throw new Error(`no page copy for ${slug}`);
+const { title, description, h1, lead, faq } = entry.data;
+const { Content } = await render(entry);
+const isIndex = slug === "index";
+---
+
+<Base title={title} description={description} tool={tool} faq={faq}>
+  <h1>{h1}</h1>
+  <p class="lead">{lead}</p>
+
+  <Tool client:load config={tool.tool}>
+    <Illustration slug={slug} />
+  </Tool>
+
+  <section class="tools" aria-labelledby="other-tools">
+    <h2 id="other-tools">{isIndex ? "All tools" : "Other tools"}</h2>
+    <ToolGrid tools={related(tool)} />
+  </section>
+
+  {isIndex && (
+    <ul class="promises">
+      <li>
+        <strong>Private</strong>
+        <span>Your images never leave your device.</span>
+      </li>
+      <li>
+        <strong>Smaller or the same</strong>
+        <span>Never larger when the format stays the same.</span>
+      </li>
+      <li>
+        <strong>Free</strong>
+        <span>No account and no limits. Open source.</span>
+      </li>
+    </ul>
+  )}
+
+  <div class="prose">
+    <Content />
+  </div>
+
+  <section class="prose faq" aria-labelledby="questions">
+    <h2 id="questions">Questions</h2>
+    {faq.map(({ q, a }) => (
+      <details>
+        <summary>{q}</summary>
+        <p>{a}</p>
+      </details>
+    ))}
+  </section>
+</Base>
+
+<style>
+  h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  .tools {
+    margin-top: 3.5rem;
+  }
+
+  .promises {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 2.5rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .promises li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    padding-left: 0.875rem;
+    border-left: 4px solid var(--sun);
+  }
+
+  .promises li:nth-child(2) {
+    border-left-color: var(--brand);
+  }
+
+  .promises li:nth-child(3) {
+    border-left-color: var(--lilac);
+  }
+
+  .promises span {
+    font-size: 0.9375rem;
+    color: var(--muted);
+  }
+
+  .faq {
+    margin-top: 3rem;
+  }
+
+  .faq h2 {
+    margin-top: 0;
+  }
+
+  .faq details {
+    margin-bottom: 0.5rem;
+    padding: 0.75rem 1rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .faq p {
+    color: var(--muted);
+  }
+
+  @media (max-width: 640px) {
+    .promises {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

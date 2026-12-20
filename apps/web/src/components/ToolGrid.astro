@@ -1,0 +1,88 @@
+---
+import type { ToolEntry } from "../data/tools";
+import Icon from "./Icon.astro";
+
+/** Link cards for tool pages: the family icon, the name and the blurb. */
+interface Props {
+  tools: ToolEntry[];
+}
+
+const { tools } = Astro.props;
+---
+
+<ul class="grid">
+  {tools.map((t) => (
+    <li>
+      <a href={t.path}>
+        <Icon family={t.family} />
+        <span class="text">
+          <span class="name">{t.name}</span>
+          <span class="blurb">{t.blurb}</span>
+        </span>
+      </a>
+    </li>
+  ))}
+</ul>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.625rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    height: 100%;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+    transition: border-color 120ms;
+  }
+
+  a:hover {
+    border-color: var(--ink);
+  }
+
+  a :global(.icon) {
+    flex: none;
+  }
+
+  .text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .name {
+    font-size: 0.9375rem;
+    font-weight: 700;
+  }
+
+  .blurb {
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  @media (max-width: 720px) {
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 460px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

@@ -1,38 +1,70 @@
 ---
 import "../styles/global.css";
+import { type ToolEntry, tools } from "../data/tools";
 
 interface Props {
-  /** Page title, without the site name. */
+  /** The whole `<title>`, as written. */
   title: string;
   description: string;
+  /** The tool this page is for: names the structured data and the share image. */
+  tool?: ToolEntry;
+  faq?: { q: string; a: string }[];
+  noindex?: boolean;
 }
 
-const { title, description } = Astro.props;
+const { title, description, tool, faq = [], noindex = false } = Astro.props;
 const siteName = "Rupamotion Image";
-const fullTitle = `${title} | ${siteName}`;
+const source = "https://github.com/rupamotion/image";
+
 // Absolute links need the public address (SITE at build time).
-const canonical = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+const site = Astro.site;
+const absolute = (path: string) => (site ? new URL(path, site).href : undefined);
+const canonical = tool && !noindex ? absolute(tool.path) : undefined;
+const ogImage = absolute(`/og/${tool?.family ?? "all"}.png`);
 
-const pages = [
-  { href: "/", label: "Compress & convert" },
-  { href: "/compress-png/", label: "Compress PNG" },
-  { href: "/compress-jpeg/", label: "Compress JPEG" },
-  { href: "/lossy-png/", label: "Lossy PNG" },
-  { href: "/convert/", label: "Convert images" },
-];
-const here = Astro.url.pathname.replace(/\/?$/, "/");
+const byFamily = (family: ToolEntry["family"]) => tools.filter((t) => t.family === family);
+const compressors = byFamily("compress");
+const converters = byFamily("convert");
+const pairs = byFamily("pair");
+const current = (t: ToolEntry) => (t.path === tool?.path ? "page" : undefined);
 
-const structured = {
-  "@context": "https://schema.org",
-  "@type": "WebApplication",
-  name: siteName,
-  description,
-  applicationCategory: "MultimediaApplication",
-  operatingSystem: "Any modern browser",
-  browserRequirements: "Requires WebAssembly",
-  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-  ...(canonical ? { url: canonical } : {}),
-};
+const graph: Record<string, unknown>[] = [];
+if (tool) {
+  graph.push({
+    "@type": "WebApplication",
+    name: tool.slug === "index" ? siteName : tool.name,
+    description,
+    applicationCategory: "MultimediaApplication",
+    operatingSystem: "Any modern browser",
+    browserRequirements: "Requires WebAssembly",
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    ...(canonical ? { url: canonical } : {}),
+  });
+}
+if (faq.length > 0) {
+  graph.push({
+    "@type": "FAQPage",
+    mainEntity: faq.map(({ q, a }) => ({
+      "@type": "Question",
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: a },
+    })),
+  });
+}
+if (tool && tool.slug !== "index" && canonical) {
+  graph.push({
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: absolute("/") },
+      { "@type": "ListItem", position: 2, name: tool.name, item: canonical },
+    ],
+  });
+}
+// "<" is escaped so no text can close the script element.
+const structured =
+  graph.length > 0
+    ? JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c")
+    : undefined;
 ---
 
 <!doctype html>
@@ -40,111 +72,352 @@ const structured = {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{fullTitle}</title>
+    <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     {canonical && <link rel="canonical" href={canonical} />}
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={siteName} />
-    <meta property="og:title" content={fullTitle} />
+    <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={canonical} />}
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content={fullTitle} />
-    <meta name="twitter:description" content={description} />
-    <script type="application/ld+json" is:inline set:html={JSON.stringify(structured)} />
+    {ogImage && (
+      <>
+        <meta property="og:image" content={ogImage} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+      </>
+    )}
+    <meta name="twitter:card" content="summary_large_image" />
+    {structured && <script type="application/ld+json" is:inline set:html={structured} />}
   </head>
   <body>
-    <nav aria-label="Tools">
+    <header class="top">
       <a class="brand" href="/">
+        <span class="mark"></span>
         {siteName}
       </a>
-      <ul>
-        {pages.map((page) => (
-          <li>
-            <a href={page.href} aria-current={page.href === here ? "page" : undefined}>
-              {page.label}
-            </a>
-          </li>
-        ))}
-      </ul>
-    </nav>
-    <main>
+      <nav aria-label="Tools">
+        <a href="/" aria-current={tool?.path === "/" ? "page" : undefined}>
+          All tools
+        </a>
+        <details class="menu">
+          <summary>Compress</summary>
+          <div class="panel">
+            <ul>
+              {compressors.map((t) => (
+                <li>
+                  <a href={t.path} aria-current={current(t)}>
+                    {t.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+        <details class="menu">
+          <summary>Convert</summary>
+          <div class="panel">
+            <ul>
+              {converters.map((t) => (
+                <li>
+                  <a href={t.path} aria-current={current(t)}>
+                    {t.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <p class="sub">Popular pairs</p>
+            <ul class="pairs">
+              {pairs.map((t) => (
+                <li>
+                  <a href={t.path} aria-current={current(t)}>
+                    {t.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      </nav>
+    </header>
+    <main class="col">
       <slot />
     </main>
-    <footer>
-      <p>
-        Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage: the
-        page is not even allowed to send data anywhere.
-      </p>
-      <p>
-        Open source under the MIT license:
-        <a href="https://github.com/rupamotion/image">github.com/rupamotion/image</a>.
-      </p>
+    <footer class="col">
+      <div class="about">
+        <p>
+          Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage: the
+          page is not even allowed to send data anywhere.
+        </p>
+        <p>
+          Open source under the MIT license: <a href={source}>github.com/rupamotion/image</a>.
+        </p>
+      </div>
+      <nav class="all" aria-label="Every tool">
+        <a class="every" href="/" aria-current={tool?.path === "/" ? "page" : undefined}>
+          All tools
+        </a>
+        {[
+          { label: "Compress", list: compressors },
+          { label: "Convert", list: converters },
+          { label: "Popular pairs", list: pairs },
+        ].map(({ label, list }) => (
+          <div>
+            <p class="sub">{label}</p>
+            <ul>
+              {list.map((t) => (
+                <li>
+                  <a href={t.path} aria-current={current(t)}>
+                    {t.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
     </footer>
   </body>
 </html>
 
-<style>
-  nav {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem 1.5rem;
-    max-width: 44rem;
-    margin: 0 auto;
-    padding: 1.5rem 1.5rem 0;
-  }
+<script>
+  // Closes an open header menu on a click outside it, or on Escape.
+  const menus = [...document.querySelectorAll<HTMLDetailsElement>("details.menu")];
 
-  nav ul {
+  document.addEventListener("click", (event) => {
+    for (const menu of menus) {
+      if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    for (const menu of menus) {
+      if (!menu.open) continue;
+      const focused = menu.contains(document.activeElement);
+      menu.open = false;
+      if (focused) menu.querySelector("summary")?.focus();
+    }
+  });
+
+  // One menu at a time.
+  for (const menu of menus) {
+    menu.addEventListener("toggle", () => {
+      if (menu.open) for (const other of menus) if (other !== menu) other.open = false;
+    });
+  }
+</script>
+
+<style>
+  .top {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 1rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    padding: 1.25rem 1.5rem 0;
     font-size: 0.9375rem;
   }
 
-  nav a {
-    color: var(--muted);
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-weight: 700;
+    color: var(--ink);
     text-decoration: none;
   }
 
-  nav a:hover,
-  nav a[aria-current="page"] {
-    color: var(--fg);
+  .mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--brand);
   }
 
-  nav .brand {
-    font-size: 0.875rem;
+  .top nav {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+  }
+
+  .top nav > a,
+  summary {
+    color: var(--muted);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .top nav > a:hover,
+  .top nav > a[aria-current="page"],
+  summary:hover,
+  .menu[open] > summary {
+    color: var(--ink);
+  }
+
+  .menu {
+    border: 0;
+    padding: 0;
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: "";
+    width: 0.4rem;
+    height: 0.4rem;
+    margin-top: -0.2rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(45deg);
+  }
+
+  .menu[open] > summary::after {
+    margin-top: 0.2rem;
+    transform: rotate(225deg);
+  }
+
+  .panel {
+    position: absolute;
+    top: calc(100% + 0.6rem);
+    right: 0;
+    z-index: 10;
+    width: max-content;
+    min-width: 13rem;
+    max-width: calc(100vw - 2rem);
+    padding: 0.5rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px rgb(19 34 58 / 0.14);
+  }
+
+  .panel ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .panel .pairs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panel a {
+    display: block;
+    padding: 0.4rem 0.75rem;
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    text-decoration: none;
+  }
+
+  .panel a:hover {
+    background: var(--soft);
+  }
+
+  .panel a[aria-current="page"] {
+    background: var(--soft);
+    font-weight: 700;
+  }
+
+  .sub {
+    margin: 0.5rem 0.75rem 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .col {
+    max-width: var(--content);
+    margin: 0 auto;
+    padding-right: 1.5rem;
+    padding-left: 1.5rem;
   }
 
   main {
-    max-width: 44rem;
-    margin: 0 auto;
-    padding: 3rem 1.5rem 1rem;
+    padding-top: 2.75rem;
+    padding-bottom: 1rem;
   }
 
   footer {
-    max-width: 44rem;
-    margin: 0 auto;
-    padding: 2rem 1.5rem 3rem;
+    display: grid;
+    gap: 1.5rem;
+    margin-top: 4rem;
+    padding-bottom: 3rem;
     font-size: 0.875rem;
     color: var(--muted);
   }
 
   footer p {
-    margin: 0.25rem 0;
+    margin: 0 0 0.5rem;
   }
 
   footer a {
-    color: inherit;
+    color: var(--ink);
+  }
+
+  .about {
+    max-width: 60ch;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .all {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 1rem;
+  }
+
+  .all .every {
+    grid-column: 1 / -1;
+    font-weight: 700;
+  }
+
+  .all .sub {
+    margin: 0 0 0.5rem;
+  }
+
+  .all ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .all li {
+    margin: 0 0 0.3rem;
+  }
+
+  .all a {
+    text-decoration: none;
+  }
+
+  .all a:hover,
+  .all a[aria-current="page"] {
+    text-decoration: underline;
+  }
+
+  @media (max-width: 640px) {
+    .top {
+      padding-top: 1rem;
+    }
+
+    .panel {
+      right: auto;
+      left: 0;
+    }
   }
 </style>

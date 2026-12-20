@@ -1,10 +1,11 @@
 ---
+import ToolGrid from "../components/ToolGrid.astro";
+import { tools } from "../data/tools";
 import Base from "../layouts/Base.astro";
 ---
 
-<Base title="Page not found" description="This page does not exist.">
+<Base title="Page not found" description="This page does not exist." noindex>
   <h1>Page not found</h1>
-  <p class="lede">
-    This page does not exist. <a href="/">Go to the image tools</a>.
-  </p>
+  <p class="lead">This page does not exist. Pick one of the image tools instead.</p>
+  <ToolGrid tools={tools} />
 </Base>

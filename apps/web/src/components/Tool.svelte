@@ -8,17 +8,18 @@ import {
   formats,
   type Mode,
 } from "@rupamotion/image";
-import { onMount } from "svelte";
+import { onMount, type Snippet } from "svelte";
+import type { ToolConfig } from "../data/tools";
 import Compare, { type Views } from "./Compare.svelte";
 
 type Props = {
-  /** Output format selected at first. */
-  initialTarget?: Format;
-  /** PNG mode selected at first. */
-  initialMode?: Mode;
+  /** The page's tool: output, modes, effort and the formats it names first. */
+  config: ToolConfig;
+  /** Shown inside the drop zone, above its text: the page's illustration. */
+  children?: Snippet;
 };
 
-let { initialTarget = "png", initialMode = "lossless" }: Props = $props();
+let { config, children }: Props = $props();
 
 type Output = { url: string; name: string; size: number; format: FormatInfo; blob: Blob };
 
@@ -37,12 +38,12 @@ type Row = {
 const VIEWABLE = new Set<Format>(["png", "bmp", "jpeg", "gif", "webp", "avif", "ico"]);
 
 let formatList = $state<FormatInfo[]>([]);
-// Pages pass fixed values: only the first one is wanted.
+// Pages pass a fixed config: only its first value is wanted.
 // svelte-ignore state_referenced_locally
-let target = $state<Format>(initialTarget);
+let target = $state<Format>(config.output === "choose" ? "png" : config.output);
 let effort = $state<Effort>("default");
 // svelte-ignore state_referenced_locally
-let mode = $state<Mode>(initialMode);
+let mode = $state<Mode>(config.modes[0] ?? "lossless");
 let quality = $state(80);
 let rows = $state<Row[]>([]);
 let dragging = $state(false);
@@ -263,6 +264,7 @@ function onDrop(event: DragEvent) {
         event.currentTarget.value = "";
       }}
     />
+    {@render children?.()}
     <strong>Drop images here</strong>
     <span>or click to choose files</span>
   </label>
