@@ -1,0 +1,35 @@
+---
+title: Convert images to QOI (Quite OK Image Format)
+description: Turn PNG, JPEG, BMP, TGA or Netpbm images into lossless QOI files that are very fast to read and write. Free, private, and runs in your browser.
+h1: Convert to QOI
+lead: Turn any supported image into a QOI file, lossless and very fast to decode.
+faq:
+  - q: What is a QOI file?
+    a: QOI, the Quite OK Image Format, is a simple lossless image format designed to be very fast to encode and decode. Its whole specification fits on a single page.
+  - q: Is QOI smaller than PNG?
+    a: Usually not. QOI files are typically larger than a well-compressed PNG of the same image. You choose QOI for speed and simplicity, not for size.
+  - q: Does QOI keep transparency?
+    a: Yes. The file is written with an alpha channel when any pixel is transparent, and without one otherwise.
+  - q: Is converting to QOI lossless?
+    a: Yes for 8-bit images, which keep every pixel exactly. QOI stores 8 bits per channel, so a 16-bit PNG is reduced to 8 bits.
+---
+
+## How it works
+
+1. Drop your images onto the page. PNG, JPEG, BMP, TGA and Netpbm all work.
+2. Each image is decoded on your device and written as QOI, keeping every pixel.
+3. Download the QOI files for your game, app or pipeline.
+
+## What QOI is
+
+QOI, short for Quite OK Image Format, is a young lossless format built around one idea: an image should be quick to read and write with very little code. It compresses with a few simple tricks, such as repeating the previous pixel or storing a small difference from it, instead of the heavier compression PNG uses. A complete reader fits in a few hundred lines, which is why many tools and hobby projects have picked it up.
+
+## When to use it
+
+Choose QOI when decoding speed matters more than file size: textures and sprites a game loads at start, frames a program writes and reads in a loop, or images for software that is easier to build without a PNG library. It is also a good format for testing your own image code, because the format is short and easy to check.
+
+QOI is not a format for the web, since browsers do not open it. For sharing and websites, the [PNG Compressor](/compress-png/) gives exact pixels in a smaller file.
+
+## What you get
+
+The file is RGB, or RGBA when some pixel is transparent. Every 8-bit pixel is kept exactly. Images with 16 bits per channel are reduced to 8 bits, since that is what QOI stores. Expect the file to be larger than an optimized PNG, and usually much smaller than a BMP of the same image.
