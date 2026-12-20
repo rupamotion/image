@@ -1,5 +1,5 @@
 <script lang="ts">
-import { convert, detectFormat, type Effort, type Format, type FormatInfo, formats } from "@rupamotion/image";
+import { type Effort, type Format, type FormatInfo, formats } from "@rupamotion/image";
 import { onMount, type Snippet } from "svelte";
 import {
   FORMAT_NAMES,
@@ -8,6 +8,7 @@ import {
   type Output,
   type ToolConfig,
 } from "../data/tools";
+import { convertInWorker, detectInWorker } from "../lib/converter";
 import { formatSize, stem, total } from "../lib/format";
 import { encodeOptions, keepsOriginal } from "../lib/options";
 import { uniqueNames, zip } from "../lib/zip";
@@ -99,7 +100,7 @@ function byExtension(list: FormatInfo[], name: string): FormatInfo | undefined {
 /** A URL the browser can show for `blob` in `format`. */
 async function viewable(blob: Blob, format: Format | undefined): Promise<string> {
   if (format && VIEWABLE.has(format)) return URL.createObjectURL(blob);
-  const png = await convert(new Uint8Array(await blob.arrayBuffer()), "png", {
+  const png = await convertInWorker(new Uint8Array(await blob.arrayBuffer()), "png", {
     from: format,
     effort: "fast",
   });
@@ -128,9 +129,22 @@ function setThumb(row: Row, blob: Blob) {
   row.thumb = URL.createObjectURL(blob);
 }
 
+/** Each row's run in the worker, so a newer run or a clear can cancel it. */
+const running = new Map<number, AbortController>();
+
+/** Cancels the row's run in the worker, if it has one. */
+function cancel(row: Row) {
+  running.get(row.id)?.abort();
+  running.delete(row.id);
+}
+
 async function run(row: Row) {
   // A newer run, or a clear, makes this one stale: it then writes nothing.
   const id = ++row.runId;
+  cancel(row);
+  const controller = new AbortController();
+  running.set(row.id, controller);
+  const { signal } = controller;
   const to = target;
   const options = { mode: modes.length > 0 ? mode : undefined, quality, effort };
   release(row);
@@ -141,31 +155,34 @@ async function run(row: Row) {
     if (row.runId !== id) return;
     const bytes = new Uint8Array(await row.file.arrayBuffer());
     if (row.runId !== id) return;
-    const detected = await detectFormat(bytes);
+    const detected = await detectInWorker(bytes, signal);
     if (row.runId !== id) return;
     row.source = list.find((f) => f.id === detected) ?? byExtension(list, row.file.name);
     const source = row.source?.id;
     if (source && VIEWABLE.has(source)) setThumb(row, row.file);
     const format = list.find((f) => f.id === to);
     if (!format) throw new Error(`unknown output format ${to}`);
-    const encoded = await convert(
+    // The bytes move to the worker; the file itself stays for the original.
+    const encoded = await convertInWorker(
       bytes,
       to,
       encodeOptions(to, options.mode, source, options.quality, options.effort),
+      signal,
     );
     if (row.runId !== id) return;
     // The same format never comes back larger: the original is kept, name and all.
-    const original = keepsOriginal(source, to, encoded.length, bytes.length);
-    const result = original ? bytes : encoded;
-    const blob = new Blob([result], { type: format.mime });
+    const original = keepsOriginal(source, to, encoded.length, row.file.size);
+    const blob = original ? new Blob([row.file], { type: format.mime }) : new Blob([encoded], { type: format.mime });
     const name = original ? row.file.name : `${stem(row.file.name)}.${format.extensions[0]}`;
-    row.output = { url: URL.createObjectURL(blob), name, size: result.length, format, to, blob };
+    row.output = { url: URL.createObjectURL(blob), name, size: blob.size, format, to, blob };
     if (THUMBED.has(to)) setThumb(row, blob);
     row.status = "done";
   } catch (e) {
     if (row.runId !== id) return;
     row.error = message(e);
     row.status = "error";
+  } finally {
+    if (running.get(row.id) === controller) running.delete(row.id);
   }
 }
 
@@ -194,6 +211,7 @@ function clear() {
   previewed = null;
   for (const row of rows) {
     row.runId++;
+    cancel(row);
     release(row);
     dropViews(row);
   }

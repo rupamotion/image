@@ -37,5 +37,7 @@ export default defineConfig({
     // Pre-bundling would move the package away from its .wasm file.
     optimizeDeps: { exclude: ["@rupamotion/image"] },
     build: { target: "es2022" },
+    // The converter worker loads each codec module on demand, which needs ES modules.
+    worker: { format: "es" },
   },
 });
