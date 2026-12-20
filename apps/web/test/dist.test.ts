@@ -1,5 +1,7 @@
 // Checks the built site. Run `pnpm --filter web build` first; without dist/
-// these tests are skipped. Set SITE to the value the build used.
+// these tests are skipped. Set SITE to the value the build used, and leave it
+// unset for a build made without SITE. A stale build fails, since the pages
+// are compared with the Markdown copy.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -72,6 +74,8 @@ for (const t of tools) {
     const canonical = /<link rel="canonical" href="([^"]*)"/.exec(html);
     const ogImage = /<meta property="og:image" content="([^"]*)"/.exec(html);
     const crumbs = nodes.find((n) => n["@type"] === "BreadcrumbList");
+    const card = /<meta name="twitter:card" content="([^"]*)"/.exec(html)?.[1];
+    assert.equal(card, ogImage ? "summary_large_image" : "summary", "twitter:card");
     if (site) {
       assert.equal(canonical?.[1], `${site}${t.path}`, "canonical");
       assert.equal(ogImage?.[1], `${site}/og/${t.family}.png`, "og:image");

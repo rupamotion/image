@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { tools } from "../src/data/tools.ts";
 import { change, formatSize, stem, total } from "../src/lib/format.ts";
 import { hint } from "../src/lib/hint.ts";
-import { encodeOptions } from "../src/lib/options.ts";
+import { encodeOptions, keepsOriginal } from "../src/lib/options.ts";
 
 test("encodeOptions keeps a JPEG source lossless", () => {
   assert.deepEqual(encodeOptions("jpeg", "lossless", "jpeg", 80, "default"), {
@@ -83,4 +83,18 @@ test("stem", () => {
   assert.equal(stem("a.b.png"), "a.b");
   assert.equal(stem(".env"), ".env");
   assert.equal(stem("plain"), "plain");
+});
+
+test("keepsOriginal keeps a same-format file that did not get smaller", () => {
+  for (const format of ["png", "jpeg", "bmp", "qoi", "tga", "pnm"] as const) {
+    assert.equal(keepsOriginal(format, format, 120, 100), true, `${format} larger`);
+    assert.equal(keepsOriginal(format, format, 100, 100), true, `${format} equal`);
+    assert.equal(keepsOriginal(format, format, 99, 100), false, `${format} smaller`);
+  }
+});
+
+test("keepsOriginal never keeps a file in another format", () => {
+  assert.equal(keepsOriginal("jpeg", "png", 500, 100), false);
+  assert.equal(keepsOriginal("bmp", "pnm", 500, 100), false);
+  assert.equal(keepsOriginal(undefined, "bmp", 500, 100), false);
 });

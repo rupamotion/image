@@ -90,7 +90,7 @@ const structured =
         <meta property="og:image:height" content="630" />
       </>
     )}
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
     {structured && <script type="application/ld+json" is:inline set:html={structured} />}
   </head>
   <body>
@@ -202,6 +202,16 @@ const structured =
       if (focused) menu.querySelector("summary")?.focus();
     }
   });
+
+  // Closes a menu when focus moves to an element outside it, for example by Tab.
+  // Focus that goes nowhere (a click on the page; Safari does not focus links)
+  // is left to the click handler, so a click on a menu link still lands.
+  for (const menu of menus) {
+    menu.addEventListener("focusout", (event) => {
+      const next = event.relatedTarget;
+      if (menu.open && next instanceof Node && !menu.contains(next)) menu.open = false;
+    });
+  }
 
   // One menu at a time.
   for (const menu of menus) {

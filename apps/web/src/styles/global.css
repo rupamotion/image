@@ -11,6 +11,8 @@
   --sun: #ffd166;
   --lilac: #8b7cf6;
   --gain: #1f7a4d;
+  /* Focus rings: ink, which clears 3:1 on --bg, --soft and --surface (lilac does not). */
+  --focus: #13223a;
 
   --radius-lg: 20px;
   --radius: 12px;
@@ -34,7 +36,7 @@ body {
 }
 
 :focus-visible {
-  outline: 3px solid #8b7cf6;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -73,6 +75,11 @@ h1 {
 .prose ol,
 .prose ul {
   padding-left: 1.25rem;
+}
+
+/* Browsers give list markers tabular digits, which this font spaces wide ("1 ."). */
+.prose li::marker {
+  font-variant-numeric: normal;
 }
 
 .prose a {

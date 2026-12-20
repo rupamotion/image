@@ -43,6 +43,26 @@ for (const [text, background] of pairs) {
   });
 }
 
+// Focus rings are not text: WCAG 1.4.11 asks 3:1 against what they sit on.
+for (const background of ["bg", "soft", "surface"]) {
+  test(`focus on ${background} is at least 3:1`, () => {
+    const ratio = contrast(token("focus"), token(background));
+    assert.ok(ratio >= 3, `focus on ${background} is ${ratio.toFixed(2)}:1`);
+  });
+}
+
+test("focus rings use the focus token", () => {
+  for (const file of [
+    "../src/styles/global.css",
+    "../src/components/DropZone.svelte",
+    "../src/components/Segmented.svelte",
+  ]) {
+    const text = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(text, /outline: 3px solid var\(--focus\)/, file);
+    assert.doesNotMatch(text, /outline:[^;]*#8b7cf6/i, file);
+  }
+});
+
 test("the palette is light only", () => {
   assert.ok(!css.includes("prefers-color-scheme"));
 });

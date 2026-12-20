@@ -84,7 +84,7 @@ let { legend, name, options, value = $bindable(), onchange }: Props = $props();
   }
 
   .segment:has(:focus-visible) {
-    outline: 3px solid #8b7cf6;
+    outline: 3px solid var(--focus);
     outline-offset: 2px;
   }
 

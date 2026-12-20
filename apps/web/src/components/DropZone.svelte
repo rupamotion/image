@@ -75,7 +75,7 @@ const names = $derived(
   }
 
   .drop:has(input:focus-visible) {
-    outline: 3px solid #8b7cf6;
+    outline: 3px solid var(--focus);
     outline-offset: 3px;
   }
 

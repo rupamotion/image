@@ -249,9 +249,9 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
           ></div>
         </div>
       {:else if failure}
-        <p class="message error">Could not show the preview: {failure}</p>
+        <p class="message"><span class="error">Could not show the preview: {failure}</span></p>
       {:else}
-        <p class="message">Preparing preview…</p>
+        <p class="message"><span>Preparing preview…</span></p>
       {/if}
     </div>
   </div>
@@ -453,7 +453,7 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
   }
 
   .handle:focus-visible {
-    outline: 3px solid var(--ink);
+    outline: 3px solid var(--focus);
     outline-offset: 2px;
   }
 
@@ -463,10 +463,18 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
     display: grid;
     place-items: center;
     margin: 0;
+  }
+
+  /* On a pill, so the text keeps its contrast over the checkerboard. */
+  .message span {
+    max-width: calc(100% - 2rem);
+    padding: 0.5rem 0.875rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
     color: var(--muted);
   }
 
-  .error {
-    color: #dc2626;
+  .message .error {
+    color: #b42318;
   }
 </style>

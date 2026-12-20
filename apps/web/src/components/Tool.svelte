@@ -9,7 +9,7 @@ import {
   type ToolConfig,
 } from "../data/tools";
 import { formatSize, stem, total } from "../lib/format";
-import { encodeOptions } from "../lib/options";
+import { encodeOptions, keepsOriginal } from "../lib/options";
 import { uniqueNames, zip } from "../lib/zip";
 import Compare, { type Views } from "./Compare.svelte";
 import DropZone from "./DropZone.svelte";
@@ -154,9 +154,12 @@ async function run(row: Row) {
       encodeOptions(to, options.mode, source, options.quality, options.effort),
     );
     if (row.runId !== id) return;
-    const blob = new Blob([encoded], { type: format.mime });
-    const name = `${stem(row.file.name)}.${format.extensions[0]}`;
-    row.output = { url: URL.createObjectURL(blob), name, size: encoded.length, format, to, blob };
+    // The same format never comes back larger: the original is kept, name and all.
+    const original = keepsOriginal(source, to, encoded.length, bytes.length);
+    const result = original ? bytes : encoded;
+    const blob = new Blob([result], { type: format.mime });
+    const name = original ? row.file.name : `${stem(row.file.name)}.${format.extensions[0]}`;
+    row.output = { url: URL.createObjectURL(blob), name, size: result.length, format, to, blob };
     if (THUMBED.has(to)) setThumb(row, blob);
     row.status = "done";
   } catch (e) {

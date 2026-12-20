@@ -16,3 +16,19 @@ export function encodeOptions(
   const lossy = output === "jpeg" ? !keepsJpeg : output === "png" && mode === "lossy";
   return { from: source, effort, ...(lossy ? { mode: "lossy" as const, quality } : {}) };
 }
+
+/**
+ * Whether to give back the original file instead of the encoded one: when the
+ * format stays the same and the encoded file is not smaller. This keeps the
+ * promise that a file is never larger when the format stays the same, for
+ * every format. Netpbm is one format here: PBM, PGM, PPM and PAM all detect
+ * as "pnm".
+ */
+export function keepsOriginal(
+  source: Format | undefined,
+  target: Output,
+  encodedLength: number,
+  originalLength: number,
+): boolean {
+  return source === target && encodedLength >= originalLength;
+}
