@@ -120,6 +120,51 @@ What is left: winning at low quality by more than 1–2 %, keeping libjpeg-turbo
 
 Baseline files gain most from Huffman tables made for them and progressive scans; files libjpeg already optimized gain from the scan script searched for each image, which beats even mozjpeg's own scan optimization. Restart markers are not written again. About 100 ms per photograph. The harness is an ignored test: `LOSSLESS_DIR=<dir of .jpg> cargo test --release -p rupamotion-image-jpeg lossless -- --ignored --nocapture`.
 
+## WebP encoding: `webp.py`
+
+Compares `rupa-image` with libwebp, the library behind cwebp, through ffmpeg (which passes RGBA to libwebp, so libwebp converts to YUV itself):
+
+```sh
+cargo build --release -p rupamotion-image-cli
+benches/corpus.sh            # the real corpus, as for png.sh
+benches/webp.py              # lossless on every kind, then lossy on the photographs
+benches/webp.py --lossless   # or one half only
+```
+
+Every lossless file is decoded by ffmpeg and must give back the source pixels; libwebp's may differ only in the color of fully transparent pixels, which it changes by default (rupa-image keeps them, as `cwebp -exact` would). Lossy files are decoded by rupa-image, which upsamples chroma as libwebp and browsers do, and scored against the source with ffmpeg (SSIM and PSNR over R, G and B, as for JPEG).
+
+### Results, 2026-12-21
+
+ffmpeg 9.0.2 with libwebp, rupa-image 0.0.0, Windows 11, 8 threads (4 cores). Sizes in bytes, summed per kind; times in seconds, summed, wall clock including process start-up (libwebp's include ffmpeg's).
+
+Lossless, against libwebp at its slowest, smallest setting (`-m 6 -q 100`, as `cwebp -lossless -m 6 -q 100`):
+
+| Kind (files)   |  PNG input | rupa default |    s |  rupa `max` |   s | libwebp `-m 6` |     s |
+| -------------- | ---------: | -----------: | ---: | ----------: | --: | -------------: | ----: |
+| photo (24)     | 15 394 305 |   11 345 612 | 26.3 |  11 257 972 |  43 |     11 204 040 | 215.6 |
+| screenshot (6) |    871 001 |      309 648 | 16.7 | **306 826** |  38 |        308 636 |  23.0 |
+| graphic (4)    |    363 097 |      186 332 |  5.7 |     183 526 |  12 |        179 644 |  10.6 |
+| palette (12)   |  2 538 720 |    1 991 892 | 15.0 |   1 985 834 |  33 |      1 932 160 | 114.8 |
+
+(**Bold**: smaller than libwebp.) At default effort, rupa-image is within 1.3 % of libwebp's smallest files on photographs and screenshots while taking an eighth of the time on photographs; graphics with transparency are 3.7 % larger and dithered palettes 3.1 %. Against the PNG files of the corpus, lossless WebP is 26 % smaller on photographs, 64 % on screenshots, 49 % on graphics and 22 % on dithered palettes.
+
+Lossy, on the 24 photographs at qualities 50 to 90, against libwebp at method 4 (cwebp's default) and 6 (its slowest):
+
+| Quality | rupa bytes |   SSIM |   PSNR | `-m 4` bytes |   SSIM |   PSNR | `-m 6` bytes |   SSIM |   PSNR |
+| ------: | ---------: | -----: | -----: | -----------: | -----: | -----: | -----------: | -----: | -----: |
+|      50 |    800 430 | 0.9114 | 33.020 |      851 490 | 0.9133 | 33.238 |      793 590 | 0.9081 | 33.009 |
+|      60 |    908 462 | 0.9220 | 33.729 |      971 646 | 0.9241 | 33.972 |      906 748 | 0.9196 | 33.732 |
+|      70 |  1 041 462 | 0.9320 | 34.522 |    1 102 134 | 0.9334 | 34.693 |    1 034 864 | 0.9299 | 34.481 |
+|      80 |  1 387 872 | 0.9501 | 36.278 |    1 434 822 | 0.9504 | 36.369 |    1 361 680 | 0.9479 | 36.184 |
+|      90 |  2 202 636 | 0.9708 | 39.126 |    2 371 408 | 0.9728 | 39.556 |    2 276 590 | 0.9716 | 39.447 |
+
+BD-rates (rupa's mean size difference at equal score; negative: rupa is smaller): against `-m 4`, **−3.23 %** at equal SSIM and **−1.84 %** at equal PSNR; against `-m 6`, **−2.33 %** at equal SSIM and +0.63 % at equal PSNR. At the same quality number, rupa's SSIM is within 0.0025 of libwebp's (`-m 4`), so quality numbers carry over from cwebp.
+
+What is left:
+
+- **Lossless graphics and palettes**: libwebp's entropy coding (its histogram clustering and code-length tuning) still beats ours by 2–4 % on these; prediction of palette indexes and a second pass of predictor choice were tried and did not help.
+- **Lossy at equal PSNR against `-m 6`**: our segments trade a little PSNR for SSIM; a trellis search for coefficient levels improved PSNR per byte but lost on SSIM, so it is not used.
+
 ## Planned
 
 | Measure                                | Compared with                                         |

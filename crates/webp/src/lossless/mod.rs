@@ -149,7 +149,7 @@ fn plans(argb: &[u32], width: usize, effort: Effort) -> Vec<Plan> {
             }
         }
         Effort::Max => {
-            for bits in [bits, bits + 1, bits + 2] {
+            for bits in [bits.saturating_sub(1).max(2), bits, bits + 1] {
                 plans.push(Plan::Predict { subtract_green: true, bits });
             }
             plans.push(Plan::Predict { subtract_green: false, bits });
@@ -164,6 +164,7 @@ fn plans(argb: &[u32], width: usize, effort: Effort) -> Vec<Plan> {
             plans.push(Plan::Plain);
         }
     }
+    plans.dedup();
     plans
 }
 
