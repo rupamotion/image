@@ -5,13 +5,13 @@ h1: Compress and convert images in your browser
 lead: Smaller PNG and JPEG files, and conversion between six formats. Your images never leave your device.
 faq:
   - q: Are my images uploaded?
-    a: No. The compressor is WebAssembly that runs on your device, and the page's security policy forbids it from sending data to any other address. Once the page has loaded, it keeps working offline.
+    a: No. The compressor is WebAssembly that runs on your device, and the page's security policy forbids it from sending data to any other address. The code for each format loads the first time you use it, from this site only.
   - q: Is it free?
     a: Yes. There are no accounts and no limits on file size or the number of files, and the code is open source under the MIT license.
   - q: Which formats can I use?
-    a: PNG, JPEG, BMP, QOI, TGA and Netpbm (PBM, PGM, PPM and PAM), both as the image you drop and as the file you get. WebP, GIF and AVIF are not supported yet.
+    a: PNG, JPEG, BMP, QOI, TGA and Netpbm, both as the image you drop and as the file you get. Netpbm files can be PBM, PGM, PPM or PAM when you drop them, and you get PGM, PPM or PAM. WebP, GIF and AVIF are not supported yet.
   - q: Will my file get bigger?
-    a: Never when the format stays the same. If a PNG or a JPEG cannot be made smaller, you get the original back. Converting to another format can give a larger file, for example a JPG photo saved as PNG.
+    a: Never when the format stays the same. If a file cannot be made smaller in its own format, you get the original back, whatever the format. Converting to another format can give a larger file, for example a JPG photo saved as PNG.
   - q: Is there a command-line version?
     a: Yes. Run npx @rupamotion/image in a terminal to use the same engine on your own machine, and the @rupamotion/image package brings it to Node and the browser.
 ---
@@ -26,7 +26,7 @@ faq:
 
 The [PNG Compressor](/compress-png/) makes PNG files smaller without changing a single pixel. It tries the different ways a PNG can store an image, compresses each with its own encoder, then decodes the result and checks it against the original before you get it. For pictures shown on the web, [Lossy PNG](/lossy-png/) goes further by reducing the image to at most 256 colors, which often brings it to about a third of the size.
 
-The [JPEG Compressor](/compress-jpeg/) encodes photos again at the quality you choose, or, in lossless mode, rewrites a JPEG so that it is smaller with exactly the same pixels. Either way, a file is never larger when the format stays the same: if the result would not be smaller, you get the original back.
+The [JPEG Compressor](/compress-jpeg/) encodes photos again at the quality you choose, or, in the Lossless mode, rewrites a JPEG so that it is smaller with exactly the same pixels. Either way, and in every other tool too, a file is never larger when the format stays the same: if the result would not be smaller, you get the original back.
 
 ## Convert between formats
 

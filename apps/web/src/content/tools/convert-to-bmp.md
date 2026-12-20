@@ -7,7 +7,7 @@ faq:
   - q: Why is my BMP file so large?
     a: BMP stores every pixel without compression, so a photo can be many times larger than the same image as JPEG or PNG. That is expected, and it is also why BMP is so easy for any program to read.
   - q: Which images can I convert to BMP?
-    a: PNG, JPEG, QOI, TGA and Netpbm files, and BMP files too, which are written again in a plain uncompressed layout that almost every program reads.
+    a: PNG, JPEG, QOI, TGA and Netpbm files, and BMP files too. A BMP is written again in a plain uncompressed layout that almost every program reads, and if that is not smaller, you get the original back.
   - q: Does converting a JPEG to BMP improve it?
     a: No. The BMP keeps exactly the pixels decoded from the JPEG, artifacts included. It only stores them without compression, so the file gets much larger.
   - q: Does the BMP keep transparency?

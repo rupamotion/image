@@ -15,9 +15,12 @@ You need:
 pnpm install
 cargo test --workspace         # Rust tests
 cargo xtask wasm               # build the WebAssembly modules
-pnpm test                      # npm package tests
+pnpm --filter web build        # needed first by the web app's dist tests
+pnpm test                      # npm package and web app tests
 pnpm dev                       # web app at http://localhost:4321
 ```
+
+The web app's dist tests check `apps/web/dist`, so build again after changing a page. They expect a build made without `SITE`; to check a build made with `SITE=https://…`, run them with the same `SITE` set (`SITE=https://… pnpm --filter web test`). Without `dist/` they are skipped.
 
 Deeper checks, run in CI as well:
 

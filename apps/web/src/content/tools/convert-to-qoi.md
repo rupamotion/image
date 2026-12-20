@@ -32,4 +32,4 @@ QOI is not a format for the web, since browsers do not open it. For sharing and 
 
 ## What to expect from each source
 
-BMP and Netpbm files usually get much smaller, since they were not compressed at all, and TGA files often shrink too. A JPEG photo usually grows a lot, because JPEG's lossy compression is far more compact than any lossless format. PNG files usually grow somewhat; [PNG to QOI](/png-to-qoi/) explains why. Either way the file is RGB, or RGBA when some pixel is transparent, and every 8-bit pixel is kept exactly.
+BMP and Netpbm files usually get much smaller, since they were not compressed at all, and TGA files often shrink too. A JPEG photo usually grows a lot, because JPEG's lossy compression is far more compact than any lossless format. PNG files usually grow somewhat; [PNG to QOI](/png-to-qoi/) explains why. Either way the file is RGB, or RGBA when some pixel is transparent, and every 8-bit pixel is kept exactly. A QOI file you drop comes back unchanged unless writing it again makes it smaller.

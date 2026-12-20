@@ -32,4 +32,4 @@ Convert to TGA when a game engine, 3D tool or video program asks for it, or when
 
 ## What you get
 
-The converter writes run-length encoded TGA in the smallest layout that keeps every pixel: gray for gray images, 24-bit color for ordinary images, and 32-bit color with alpha when some pixel is transparent. Images with 16 bits per channel are reduced to 8 bits. A side of the image can be at most 65,535 pixels, the largest TGA allows.
+The converter writes run-length encoded TGA in the smallest layout that keeps every pixel: gray for gray images, 24-bit color for ordinary images, and 32-bit color with alpha when some pixel is transparent. Images with 16 bits per channel are reduced to 8 bits. A side of the image can be at most 65,535 pixels, the largest TGA allows. If you drop a TGA file and the new one is not smaller, you get the original back.

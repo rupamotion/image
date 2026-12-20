@@ -47,15 +47,16 @@ rupamotion-image = "0.0"
 
 ## Formats
 
-| Format                             |    Detect    |        Read        |  Write  |
-| ---------------------------------- | :----------: | :----------------: | :-----: |
-| PNG (lossless and lossy optimizer) |      ✅      |         ✅         |   ✅    |
-| JPEG (baseline and progressive)    |      ✅      |         ✅         |   ✅    |
-| BMP, QOI, Netpbm (PBM/PGM/PPM/PAM) |      ✅      |         ✅         |   ✅    |
-| TGA                                | by extension |         ✅         |   ✅    |
-| WebP, GIF                          |      ✅      |      planned       | planned |
-| ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |  later  |
-| HEIF/HEIC                          |      ✅      | under legal review |   no    |
+| Format                             |    Detect    |        Read        |    Write    |
+| ---------------------------------- | :----------: | :----------------: | :---------: |
+| PNG (lossless and lossy optimizer) |      ✅      |         ✅         |     ✅      |
+| JPEG (baseline and progressive)    |      ✅      |         ✅         |     ✅      |
+| BMP, QOI                           |      ✅      |         ✅         |     ✅      |
+| Netpbm (PBM/PGM/PPM/PAM)           |      ✅      |         ✅         | PGM/PPM/PAM |
+| TGA                                | by extension |         ✅         |     ✅      |
+| WebP, GIF                          |      ✅      |      planned       |   planned   |
+| ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |    later    |
+| HEIF/HEIC                          |      ✅      | under legal review |     no      |
 
 Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. PNG goes further: palettes, 1/2/4-bit depths, color-key transparency, several filter strategies, and our own DEFLATE encoder with near-optimal parsing. PNG and Netpbm keep 16-bit samples; the other formats store 8 bits.
 

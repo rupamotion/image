@@ -32,4 +32,4 @@ Convert to Netpbm when a tool, a course or a script you are writing expects PGM,
 
 ## What you get
 
-The converter writes raw, binary Netpbm in the smallest form that keeps every pixel: PGM for gray images, PPM for color, and PAM when any pixel is transparent. Images with 16 bits per channel keep them, unless every value fits in 8 bits. Expect a file about as large as the raw pixels themselves.
+The converter writes raw, binary Netpbm in the smallest form that keeps every pixel: PGM for gray images, PPM for color, and PAM when any pixel is transparent. Images with 16 bits per channel keep them, unless every value fits in 8 bits. Expect a file about as large as the raw pixels themselves. If you drop a Netpbm file, PBM included, and the new file is not smaller, you get the original back.

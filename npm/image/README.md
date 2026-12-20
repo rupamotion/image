@@ -42,7 +42,7 @@ const tga = await convert(tgaBytes, "bmp", { from: "tga" }); // TGA has no signa
 
 `mode` is `"lossless"` (the default) or `"lossy"`; `quality` (0 to 100, default 80) implies lossy. Lossy mode reduces a PNG to at most 256 colors with adaptive dithering when the result stays at that quality, and keeps it lossless otherwise. 80 is about where photographs stop showing a difference; 100 keeps them lossless.
 
-JPEG is always lossy: `quality` is the usual JPEG quality (80 when not given). Optimizing a JPEG needs a quality (lossless JPEG optimization is not available yet); it keeps the color profile, turns the image upright, removes Exif unless `keepMetadata`, and returns the input when the result would not be smaller. Each codec is its own WebAssembly module, loaded the first time it is needed.
+Writing JPEG from another format is always lossy: `quality` is the usual JPEG quality (80 when not given). Optimizing a JPEG without a quality, or converting JPEG to JPEG without one, keeps every pixel, as jpegtran does: its data is written again with Huffman tables made for it and progressive scans, and the input comes back when that is not smaller. With a quality, the JPEG is encoded again; that keeps the color profile, turns the image upright, removes Exif unless `keepMetadata`, and returns the input when the result would not be smaller. Each codec is its own WebAssembly module, loaded the first time it is needed.
 
 Works in browsers, bundlers (Vite, webpack, Rollup), Node 20+, Deno and Bun. It runs on WebAssembly and makes no network requests.
 

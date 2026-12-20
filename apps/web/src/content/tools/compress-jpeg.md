@@ -1,11 +1,11 @@
 ---
-title: Compress JPEG photos online, privately
-description: Make JPG photos smaller at the quality you choose, or losslessly with every pixel kept. Runs in your browser, so your photos never leave your device.
+title: Compress JPEG photos, or convert any image to JPEG
+description: Make JPG photos smaller at the quality you choose, or with every pixel kept, and convert PNG and other images to JPEG. Your photos never leave your device.
 h1: JPEG Compressor
 lead: Smaller JPEG photos at the quality you choose, or with every pixel kept.
 faq:
-  - q: What is the difference between lossy and lossless mode?
-    a: Lossy mode encodes the photo again at the quality you set, which saves the most space. Lossless mode keeps every pixel and only rewrites how the data is stored, which saves less, typically about 1 to 6 percent.
+  - q: What is the difference between Smaller and Lossless?
+    a: The Smaller mode encodes the photo again at the quality you set, which saves the most space. The Lossless mode keeps every pixel and only rewrites how the data is stored, which saves less, typically about 1 to 6 percent.
   - q: Can a JPEG get bigger?
     a: No. If the result would not be smaller than your JPEG, you get the original back.
   - q: Does it remove camera data such as location?
@@ -19,18 +19,18 @@ faq:
 ## How it works
 
 1. Drop your JPG or JPEG photos onto the page.
-2. Keep lossy mode and choose a quality, or switch to lossless to keep every pixel.
+2. Keep the Smaller mode and choose a quality, or switch to Lossless to keep every pixel.
 3. Download the smaller photos. Each one shows how much it saved.
 
-## Lossy mode, for the biggest savings
+## Smaller, for the biggest savings
 
-In lossy mode the photo is decoded and encoded again at the quality you choose, with an encoder written for this project. It uses its own quantization tables, chooses each block's values for the smallest file at the same visual quality, and builds Huffman tables and progressive scans for each photo. The result is often smaller than mozjpeg's at the same quality.
+In the Smaller mode the photo is decoded and encoded again at the quality you choose, with an encoder written for this project. It uses its own quantization tables, chooses each block's values for the smallest file at the same visual quality, and builds Huffman tables and progressive scans for each photo. The result is often smaller than mozjpeg's at the same quality.
 
-Use lossy mode for photos on a website, in an email or in a document, where a smaller file loads faster and nobody needs the original data. Cameras and phones often save photos at a high quality, so they usually have room to shrink.
+Use the Smaller mode for photos on a website, in an email or in a document, where a smaller file loads faster and nobody needs the original data. Cameras and phones often save photos at a high quality, so they usually have room to shrink.
 
-## Lossless mode, for every pixel kept
+## Lossless, for every pixel kept
 
-Lossless mode works only on JPEG files. It keeps the photo's data exactly as it is and rewrites only how it is stored, with Huffman tables made for this photo and progressive scans, as jpegtran does. Savings are typically about 1 to 6 percent, and more for files straight from cameras and simple baseline encoders. Restart markers, which only help a decoder resume after damaged data, are dropped.
+The Lossless mode keeps every pixel only for JPEG files; any other image still becomes a JPEG at the chosen quality. It keeps the photo's data exactly as it is and rewrites only how it is stored, with Huffman tables made for this photo and progressive scans, as jpegtran does. Savings are typically about 1 to 6 percent, and more for files straight from cameras and simple baseline encoders. Restart markers, which only help a decoder resume after damaged data, are dropped.
 
 The color profile is kept. Exif data is removed, but the orientation is kept, so the photo still shows the right way up. The result is decoded and compared with the original, and if anything differs or the file is not smaller, you get your original back.
 
