@@ -80,6 +80,61 @@ impl Sink for Cost<'_> {
     }
 }
 
+/// Writes one coefficient's token below the end-of-block branch: zero, or
+/// its magnitude, extra bits and sign.
+pub(crate) fn write_value<S: Sink>(s: &mut S, t: usize, b: usize, ctx: usize, v: i32) {
+    let a = v.abs().min(MAX_LEVEL);
+    if a == 0 {
+        s.node(t, b, ctx, 1, false);
+        return;
+    }
+    s.node(t, b, ctx, 1, true);
+    if a == 1 {
+        s.node(t, b, ctx, 2, false);
+    } else {
+        s.node(t, b, ctx, 2, true);
+        if a <= 4 {
+            s.node(t, b, ctx, 3, false);
+            if a == 2 {
+                s.node(t, b, ctx, 4, false);
+            } else {
+                s.node(t, b, ctx, 4, true);
+                s.node(t, b, ctx, 5, a == 4);
+            }
+        } else {
+            s.node(t, b, ctx, 3, true);
+            let cat = match a {
+                5..=6 => 0,
+                7..=10 => 1,
+                11..=18 => 2,
+                19..=34 => 3,
+                35..=66 => 4,
+                _ => 5,
+            };
+            if cat < 2 {
+                s.node(t, b, ctx, 6, false);
+                s.node(t, b, ctx, 7, cat == 1);
+            } else {
+                s.node(t, b, ctx, 6, true);
+                if cat < 4 {
+                    s.node(t, b, ctx, 8, false);
+                    s.node(t, b, ctx, 9, cat == 3);
+                } else {
+                    s.node(t, b, ctx, 8, true);
+                    s.node(t, b, ctx, 10, cat == 5);
+                }
+            }
+            let probs = &PROB_DCT_CAT[cat];
+            let bits = probs.iter().take_while(|&&p| p != 0).count();
+            let extra = a - i32::from(DCT_CAT_BASE[cat]);
+            for (j, &p) in probs[..bits].iter().enumerate() {
+                s.raw(p, (extra >> (bits - 1 - j)) & 1 != 0);
+            }
+        }
+    }
+    s.raw(128, v < 0);
+}
+
 /// Writes the levels of one block, in scan order, from position `first` (1
 /// for luma blocks whose DC goes in the Y2 block). `ctx` counts the
 /// neighbors above and to the left that have coefficients. Returns whether
@@ -104,57 +159,12 @@ pub(crate) fn write_block<S: Sink>(
         }
         let v = i32::from(levels[i]);
         let a = v.abs().min(MAX_LEVEL);
+        write_value(s, t, b, ctx, v);
         if a == 0 {
-            s.node(t, b, ctx, 1, false);
             ctx = 0;
             after_zero = true;
             continue;
         }
-        s.node(t, b, ctx, 1, true);
-        if a == 1 {
-            s.node(t, b, ctx, 2, false);
-        } else {
-            s.node(t, b, ctx, 2, true);
-            if a <= 4 {
-                s.node(t, b, ctx, 3, false);
-                if a == 2 {
-                    s.node(t, b, ctx, 4, false);
-                } else {
-                    s.node(t, b, ctx, 4, true);
-                    s.node(t, b, ctx, 5, a == 4);
-                }
-            } else {
-                s.node(t, b, ctx, 3, true);
-                let cat = match a {
-                    5..=6 => 0,
-                    7..=10 => 1,
-                    11..=18 => 2,
-                    19..=34 => 3,
-                    35..=66 => 4,
-                    _ => 5,
-                };
-                if cat < 2 {
-                    s.node(t, b, ctx, 6, false);
-                    s.node(t, b, ctx, 7, cat == 1);
-                } else {
-                    s.node(t, b, ctx, 6, true);
-                    if cat < 4 {
-                        s.node(t, b, ctx, 8, false);
-                        s.node(t, b, ctx, 9, cat == 3);
-                    } else {
-                        s.node(t, b, ctx, 8, true);
-                        s.node(t, b, ctx, 10, cat == 5);
-                    }
-                }
-                let probs = &PROB_DCT_CAT[cat];
-                let bits = probs.iter().take_while(|&&p| p != 0).count();
-                let extra = a - i32::from(DCT_CAT_BASE[cat]);
-                for (j, &p) in probs[..bits].iter().enumerate() {
-                    s.raw(p, (extra >> (bits - 1 - j)) & 1 != 0);
-                }
-            }
-        }
-        s.raw(128, v < 0);
         ctx = if a == 1 { 1 } else { 2 };
         after_zero = false;
     }

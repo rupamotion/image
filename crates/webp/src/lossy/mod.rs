@@ -270,6 +270,27 @@ struct State<'a> {
 }
 
 impl State<'_> {
+    /// Quantizes a block, rounding with a dead zone. (A trellis search for
+    /// the levels was tried: it lowered the squared error per byte but lost
+    /// on SSIM, which smooth areas stripped of small coefficients hurt.)
+    #[allow(
+        clippy::unused_self,
+        clippy::too_many_arguments,
+        reason = "one signature for every block"
+    )]
+    fn quant(
+        &self,
+        coefs: &[i32; 16],
+        steps: [i32; 2],
+        bias: [i32; 2],
+        first: usize,
+        _t: usize,
+        _ctx: usize,
+        _lambda: f32,
+    ) -> ([i16; 16], [i32; 16]) {
+        quantize(coefs, steps, bias, first)
+    }
+
     /// The luma work area of a macroblock, as the decoder builds it.
     fn luma_ws(&self, mbx: usize, mby: usize) -> [u8; LS * 17] {
         let mut ws = [0_u8; LS * 17];
@@ -346,7 +367,8 @@ impl State<'_> {
                 coefs[b] = fdct(&diff);
                 dcs[b] = coefs[b][0];
             }
-            let (y2_levels, y2_deq) = quantize(&fwht(&dcs), q.y2, BIAS_Y2, 0);
+            let y2_ctx = usize::from(top[0] + left[0]);
+            let (y2_levels, y2_deq) = self.quant(&fwht(&dcs), q.y2, BIAS_Y2, 0, 1, y2_ctx, lambda);
             let mut dc_back = y2_deq;
             iwht(&mut dc_back);
             let mut levels = [[0_i16; 16]; 17];
@@ -360,7 +382,8 @@ impl State<'_> {
             lnz[0] = u8::from(nz);
             for b in 0..16 {
                 let (bx, by) = (b % 4, b / 4);
-                let (lv, mut deq) = quantize(&coefs[b], q.y1, BIAS_Y1, 1);
+                let ctx = usize::from(tnz[1 + bx] + lnz[1 + by]);
+                let (lv, mut deq) = self.quant(&coefs[b], q.y1, BIAS_Y1, 1, 0, ctx, lambda);
                 deq[0] = dc_back[b];
                 let mut p = [0_u8; 16];
                 for y in 0..4 {
@@ -411,7 +434,7 @@ impl State<'_> {
             for &mode in candidates {
                 let pred = predict_sub(&ws4, x0, y0, mode);
                 let diff: [i32; 16] = std::array::from_fn(|k| i32::from(s[k]) - i32::from(pred[k]));
-                let (lv, deq) = quantize(&fdct(&diff), q.y1, BIAS_Y1, 0);
+                let (lv, deq) = self.quant(&fdct(&diff), q.y1, BIAS_Y1, 0, 3, ctx, lambda);
                 let rec = reconstruct(&pred, &deq);
                 let (c, nz) = block_cost(&self.probs, 3, ctx, &lv, 0);
                 let rate =
@@ -495,7 +518,8 @@ impl State<'_> {
                             diff[y * 4 + x] = i32::from(src_uv[p][i]) - i32::from(pred[i]);
                         }
                     }
-                    let (lv, deq) = quantize(&fdct(&diff), q.uv, BIAS_UV, 0);
+                    let ctx = usize::from(tnz[j + bx] + lnz[j + by]);
+                    let (lv, deq) = self.quant(&fdct(&diff), q.uv, BIAS_UV, 0, 2, ctx, lambda);
                     let rec = reconstruct(&pb, &deq);
                     for y in 0..4 {
                         recon[p][(by * 4 + y) * 8 + bx * 4..][..4]
@@ -548,7 +572,8 @@ fn quality_to_index(quality: u8) -> i32 {
     let c = f64::from(quality.min(100)) / 100.0;
     let linear = if c < 0.75 { c * (2.0 / 3.0) } else { 2.0 * c - 1.0 };
     let compression = linear.cbrt();
-    (127.0 * (1.0 - compression)).round().clamp(0.0, 127.0) as i32
+    // Truncated, as cwebp does.
+    (127.0 * (1.0 - compression)).clamp(0.0, 127.0) as i32
 }
 
 /// The coded frame, with everything but the loop filter settings fixed.
