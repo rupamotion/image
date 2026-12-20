@@ -181,6 +181,9 @@ importers:
       '@rupamotion/image':
         specifier: workspace:*
         version: link:../../npm/image
+      '@rupamotion/player':
+        specifier: 0.1.2
+        version: 0.1.2
     devDependencies:
       '@astrojs/check':
         specifier: ^0.9.12
@@ -1124,6 +1127,14 @@ packages:
 
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
+
+  '@rupamotion/player@0.1.2':
+    resolution: {integrity: sha512-UxUlwl32hIwZhRT/1GUTs9RmsPS48/QWvx3uMjHLKkt2AB57QLlM3hjhOMYOtMFIu00Gwv7iWUfVXq1zJnjtRQ==}
+    peerDependencies:
+      react: '>=18'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@shikijs/core@4.6.1':
     resolution: {integrity: sha512-uYEPnOiM5pR40dS6J1GpG3iL36M3VW884FTArGwI9rDqo9rYcEVyHhNHxiXVh/z0K3kcUC/m3cBVlQtzGCO/Ig==}
@@ -2980,6 +2991,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.2': {}
+
+  '@rupamotion/player@0.1.2': {}
 
   '@shikijs/core@4.6.1':
     dependencies:

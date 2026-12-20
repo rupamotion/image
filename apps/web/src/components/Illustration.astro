@@ -1,8 +1,12 @@
 ---
 /**
  * A page's large drawing, inlined from `src/illustrations/<slug>.svg` so it
- * costs no request and its `<g id>` layers can be animated later. It appears
- * once per page, which keeps the ids unique.
+ * costs no request. It appears once per page, which keeps the ids unique.
+ *
+ * When `src/animations/<slug>.rupaplay` exists, the Rupamotion player loads it
+ * and puts the animated drawing in place of the static one. Without
+ * JavaScript, or if the file fails to load, the static drawing stays. Under
+ * `prefers-reduced-motion: reduce` the player keeps it still.
  */
 interface Props {
   slug: string;
@@ -14,12 +18,35 @@ const drawings = import.meta.glob<string>("../illustrations/*.svg", {
   eager: true,
 });
 
+const animations = import.meta.glob<string>("../animations/*.rupaplay", {
+  query: "?url&no-inline",
+  import: "default",
+  eager: true,
+});
+
 const { slug } = Astro.props;
 const svg = drawings[`../illustrations/${slug}.svg`];
 if (svg === undefined) throw new Error(`no illustration for ${slug}`);
+const animation = animations[`../animations/${slug}.rupaplay`];
 ---
 
-<span class="art" set:html={svg} />
+<span class="art" data-rupaplay={animation} set:html={svg} />
+
+<script>
+  const roots = document.querySelectorAll<HTMLElement>(".art[data-rupaplay]");
+  // Pages without an animation never download the player.
+  if (roots.length > 0) {
+    const { mountFile } = await import("@rupamotion/player/file");
+    for (const root of roots) {
+      const src = root.dataset.rupaplay;
+      if (src === undefined) continue;
+      // A failure leaves the static drawing as it was.
+      void mountFile(root, src, { markup: "replace" }).then(({ error }) => {
+        if (error && import.meta.env.DEV) console.warn("rupaplay", error.code, error.message);
+      });
+    }
+  }
+</script>
 
 <style>
   .art {
