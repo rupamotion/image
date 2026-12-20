@@ -1,0 +1,35 @@
+---
+/**
+ * A page's large drawing, inlined from `src/illustrations/<slug>.svg` so it
+ * costs no request and its `<g id>` layers can be animated later. It appears
+ * once per page, which keeps the ids unique.
+ */
+interface Props {
+  slug: string;
+}
+
+const drawings = import.meta.glob<string>("../illustrations/*.svg", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
+const { slug } = Astro.props;
+const svg = drawings[`../illustrations/${slug}.svg`];
+if (svg === undefined) throw new Error(`no illustration for ${slug}`);
+---
+
+<span class="art" set:html={svg} />
+
+<style>
+  .art {
+    display: block;
+    width: 100%;
+  }
+
+  .art :global(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+</style>

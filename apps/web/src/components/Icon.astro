@@ -1,0 +1,72 @@
+---
+import type { Family } from "../data/tools";
+
+/**
+ * A small static mark for a tool family, for link cards. Outlines follow the
+ * text color; the fills are palette accents. It has no ids, so a page can
+ * show it many times next to its illustration.
+ */
+interface Props {
+  family: Family;
+}
+
+const { family } = Astro.props;
+---
+
+<svg
+  class="icon"
+  width="40"
+  height="40"
+  viewBox="0 0 40 40"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  {family === "all" && (
+    <>
+      <rect
+        x="5"
+        y="10"
+        width="15"
+        height="21"
+        rx="3"
+        fill="#8B7CF6"
+        transform="rotate(-14 12 20)"
+      />
+      <rect
+        x="20"
+        y="10"
+        width="15"
+        height="21"
+        rx="3"
+        fill="#F25C54"
+        transform="rotate(14 28 20)"
+      />
+      <rect x="12.5" y="8" width="15" height="23" rx="3" fill="#FFD166" />
+    </>
+  )}
+  {family === "compress" && (
+    <>
+      <path d="M13 5h10l6 6v20a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4Z" fill="#FFFFFF" />
+      <path d="M14 12l5 5 5-5M14 28l5-5 5 5" stroke="#F25C54" stroke-width="2.5" />
+    </>
+  )}
+  {family === "convert" && (
+    <>
+      <circle cx="20" cy="20" r="15" fill="#FFFFFF" />
+      <path d="M12 18a8 8 0 0 1 14-4.5M26 9.5v4h-4" stroke="#F25C54" stroke-width="2.5" />
+      <path d="M28 22a8 8 0 0 1-14 4.5M14 30.5v-4h4" stroke="#8B7CF6" stroke-width="2.5" />
+    </>
+  )}
+  {family === "pair" && (
+    <>
+      <rect x="3" y="9" width="12" height="17" rx="3" fill="#8B7CF6" />
+      <rect x="25" y="14" width="12" height="17" rx="3" fill="#FFD166" />
+      <path d="M17 20h6m-3-3 3 3-3 3" stroke="#F25C54" stroke-width="2.5" />
+    </>
+  )}
+</svg>
