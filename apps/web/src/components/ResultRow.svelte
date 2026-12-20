@@ -31,6 +31,7 @@ export type Row = {
 </script>
 
 <script lang="ts">
+import { converting } from "../lib/converting";
 import { change, formatSize } from "../lib/format";
 import { hint } from "../lib/hint";
 
@@ -62,7 +63,10 @@ const tip = $derived(
   </span>
   <span class="name" title={row.file.name}>{row.file.name}</span>
   {#if row.status === "working"}
-    <span class="status">Converting…</span>
+    <span class="status">
+      <span class="loader" aria-hidden="true" {@attach converting}></span>
+      <span class="label">Converting…</span>
+    </span>
   {:else if row.status === "error"}
     <span class="status error">{row.error}</span>
   {:else if row.output}
@@ -169,6 +173,33 @@ const tip = $derived(
 
   .status.error {
     color: #b42318;
+  }
+
+  /* The loader shows once its animation is mounted; the text stays for screen readers. */
+  .loader {
+    display: none;
+  }
+
+  /* data-ready is set at run time, so Svelte must not prune it. */
+  .loader:global([data-ready]) {
+    display: inline-flex;
+    justify-content: flex-end;
+    width: 112px;
+    height: 24px;
+    vertical-align: middle;
+  }
+
+  .loader :global(svg) {
+    display: block;
+  }
+
+  .loader:global([data-ready]) + .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .actions {
