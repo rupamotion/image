@@ -76,6 +76,8 @@ jobs:
         run: pnpm --filter @rupamotion/image test
       - name: Build web app
         run: pnpm --filter web build
+      - name: Test web app
+        run: pnpm --filter web test
 
   deny:
     name: Dependencies (licenses, advisories, no network crates)

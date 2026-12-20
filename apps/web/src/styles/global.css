@@ -1,25 +1,31 @@
-:root {
-  --bg: #fafaf9;
-  --fg: #1c1917;
-  --muted: #78716c;
-  --line: #e7e5e4;
-  --accent: #0d9488;
-  --surface: #ffffff;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  line-height: 1.5;
-  color: var(--fg);
-  background: var(--bg);
-}
+@import "@fontsource-variable/schibsted-grotesk/wght.css";
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0c0a09;
-    --fg: #f5f5f4;
-    --muted: #a8a29e;
-    --line: #292524;
-    --accent: #2dd4bf;
-    --surface: #1c1917;
-  }
+:root {
+  --bg: #e6eef6;
+  --surface: #ffffff;
+  --soft: #f2f6fa;
+  --ink: #13223a;
+  --muted: #5b6b80;
+  --line: #d3dfeb;
+  --brand: #f25c54;
+  --sun: #ffd166;
+  --lilac: #8b7cf6;
+  --gain: #1f7a4d;
+
+  /* Aliases kept until Compare.svelte is restyled. */
+  --fg: var(--ink);
+  --accent: var(--ink);
+
+  --radius-lg: 20px;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --content: 760px;
+
+  font-family: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--bg);
 }
 
 * {
@@ -31,15 +37,20 @@ body {
   min-height: 100vh;
 }
 
-/* Page text around the tool. */
-h1 {
-  margin: 0;
-  font-size: clamp(2rem, 6vw, 3rem);
-  line-height: 1.1;
-  letter-spacing: -0.02em;
+:focus-visible {
+  outline: 3px solid #8b7cf6;
+  outline-offset: 2px;
 }
 
-.lede {
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 2.75rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.lead {
   margin: 0.5rem 0 2rem;
   font-size: 1.125rem;
   color: var(--muted);
@@ -47,37 +58,42 @@ h1 {
 
 .prose {
   margin-top: 3.5rem;
+  max-width: 68ch;
 }
 
 .prose h2 {
   margin: 2.5rem 0 0.5rem;
-  font-size: 1.25rem;
-  letter-spacing: -0.01em;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
 .prose p,
-.prose li {
+.prose ol,
+.prose ul {
   color: var(--muted);
 }
 
+.prose ol,
 .prose ul {
   padding-left: 1.25rem;
 }
 
-.prose details {
+.prose a {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+details {
   border-bottom: 1px solid var(--line);
   padding: 0.75rem 0;
 }
 
-.prose summary {
+summary {
   font-weight: 600;
   cursor: pointer;
 }
 
-.prose details p {
+details p {
   margin: 0.5rem 0 0;
-}
-
-.prose a {
-  color: var(--accent);
 }
