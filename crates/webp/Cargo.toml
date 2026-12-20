@@ -12,8 +12,7 @@ categories = ["multimedia::images"]
 [dependencies]
 rupamotion-image-core.workspace = true
 image-webp.workspace = true
-
-[dev-dependencies]
+# SSIM, to choose the loop filter level of lossy files.
 rupamotion-image-metrics.workspace = true
 
 [lints]

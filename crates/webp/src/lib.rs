@@ -10,6 +10,7 @@ mod alpha;
 mod decode;
 mod huffman;
 mod lossless;
+mod lossy;
 mod optimize;
 mod parallel;
 mod riff;
@@ -93,7 +94,21 @@ pub(crate) fn encode_parts(
             }
             Ok(file)
         }
-        Some(_) => Err(Error::UnsupportedFeature { feature: "lossy WebP" }),
+        Some(quality) => {
+            let rgba = lossy::rgba(image)?;
+            let settings = lossy::Settings { quality, effort: options.effort };
+            let vp8 = lossy::encode(&rgba, settings)?;
+            let plane = alpha::plane(image)?;
+            let alph = plane.as_deref().map(|p| alpha::encode(p, to_usize(width), options.effort));
+            let bitstream = riff::Bitstream::Lossy { vp8: &vp8, alpha: alph.as_deref() };
+            let file = riff::write(width, height, bitstream, extras)?;
+            let back = decode(&file, &Limits::UNLIMITED)
+                .map_err(|_| Error::Internal { reason: "lossy WebP does not decode" })?;
+            if (back.width(), back.height()) != (width, height) || alpha::plane(&back)? != plane {
+                return Err(Error::Internal { reason: "lossy WebP changed size or alpha" });
+            }
+            Ok(file)
+        }
     }
 }
 
@@ -196,5 +211,51 @@ mod tests {
         let original = photo(256, 192);
         let file = encode(&original, &Options::lossless(Effort::Default)).unwrap();
         assert!(file.len() < 256 * 192 * 3 / 2, "{}", file.len());
+    }
+}
+
+#[cfg(test)]
+mod lossy_tests {
+    use super::tests::{image, photo};
+    use super::{Options, decode, encode};
+    use rupamotion_image_core::{Effort, Limits, PixelFormat};
+    use rupamotion_image_metrics::psnr;
+
+    #[test]
+    fn lossy_round_trips_at_every_size() {
+        for (w, h) in [(1, 1), (7, 3), (16, 16), (17, 33), (64, 48), (100, 75)] {
+            let original = photo(w, h);
+            for quality in [10, 50, 75, 95] {
+                let options = Options { quality: Some(quality), effort: Effort::Default };
+                let file = encode(&original, &options).unwrap();
+                let back = decode(&file, &Limits::default()).unwrap();
+                assert_eq!((back.width(), back.height()), (w, h));
+                let p = psnr(&original, &back).unwrap();
+                eprintln!("{w}x{h} q{quality}: {} bytes, {p:.1} dB", file.len());
+                if w * h >= 256 {
+                    assert!(
+                        p > if quality >= 75 { 33.0 } else { 25.0 },
+                        "{w}×{h} q{quality}: {p:.1} dB"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lossy_keeps_alpha_exactly() {
+        let original = image(PixelFormat::Rgba8, 40, 30, |x, y, c| {
+            if c == 3 {
+                ((x * 6) as u8).saturating_add((y * 2) as u8)
+            } else {
+                (x * 5 + y * 3 + c as u32 * 40) as u8
+            }
+        });
+        let file =
+            encode(&original, &Options { quality: Some(80), effort: Effort::Default }).unwrap();
+        let back = decode(&file, &Limits::default()).unwrap();
+        let alpha =
+            |i: &rupamotion_image_core::Image| i.data().chunks(4).map(|p| p[3]).collect::<Vec<_>>();
+        assert_eq!(alpha(&back), alpha(&original));
     }
 }
