@@ -265,14 +265,14 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
     max-height: none;
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 1rem;
+    border-radius: var(--radius-lg);
     background: var(--surface);
-    color: var(--fg);
+    color: var(--ink);
     overflow: hidden;
   }
 
   dialog::backdrop {
-    background: rgb(0 0 0 / 0.7);
+    background: rgb(19 34 58 / 0.6);
   }
 
   .frame {
@@ -312,19 +312,19 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
     font: inherit;
     font-weight: 600;
     border: 1px solid var(--line);
-    border-radius: 0.5rem;
+    border-radius: var(--radius-sm);
     background: var(--bg);
-    color: var(--fg);
+    color: var(--ink);
     cursor: pointer;
   }
 
   button:hover {
-    border-color: var(--accent);
+    border-color: var(--brand);
   }
 
   .fit[aria-pressed="true"] {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--brand);
+    color: var(--ink);
   }
 
   .percent {
@@ -426,7 +426,7 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
     transform: translate(-50%, -50%);
     border: 2px solid #fff;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--brand);
     box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
     cursor: ew-resize;
     pointer-events: auto;
@@ -453,7 +453,7 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
   }
 
   .handle:focus-visible {
-    outline: 3px solid var(--fg);
+    outline: 3px solid var(--ink);
     outline-offset: 2px;
   }
 

@@ -12,10 +12,6 @@
   --lilac: #8b7cf6;
   --gain: #1f7a4d;
 
-  /* Aliases kept until Compare.svelte is restyled. */
-  --fg: var(--ink);
-  --accent: var(--ink);
-
   --radius-lg: 20px;
   --radius: 12px;
   --radius-sm: 8px;

@@ -6,7 +6,7 @@ One Rust core, three ways to use it:
 
 - **Terminal**: `npx @rupamotion/image`, a native binary for Windows, macOS and Linux
 - **JavaScript**: `@rupamotion/image` on npm, WebAssembly for browsers, Node, Deno and Bun
-- **Web app**: drag, drop, done, entirely in your browser
+- **Web app**: drag, drop, done, entirely in your browser; one page per task, with a ZIP download for several files
 
 > [!WARNING]
 > Early development. PNG optimization (lossless and lossy), JPEG compression, and conversion between PNG, JPEG, BMP, QOI, Netpbm and TGA work today; WebP is next. Nothing is stable before 1.0.
