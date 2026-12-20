@@ -6,12 +6,12 @@ lead: Turn any supported image into a BMP file that older software can open.
 faq:
   - q: Why is my BMP file so large?
     a: BMP stores every pixel without compression, so a photo can be many times larger than the same image as JPEG or PNG. That is expected, and it is also why BMP is so easy for any program to read.
+  - q: Which images can I convert to BMP?
+    a: PNG, JPEG, QOI, TGA and Netpbm files, and BMP files too, which are written again in a plain uncompressed layout that almost every program reads.
+  - q: Does converting a JPEG to BMP improve it?
+    a: No. The BMP keeps exactly the pixels decoded from the JPEG, artifacts included. It only stores them without compression, so the file gets much larger.
   - q: Does the BMP keep transparency?
     a: Yes. If any pixel is transparent, the file is written as 32-bit BMP with alpha. Some older programs ignore the alpha channel and show those areas as solid color.
-  - q: Do I lose quality converting to BMP?
-    a: No for ordinary 8-bit images, which keep every pixel. A 16-bit PNG is reduced to 8 bits per channel, since that is what BMP stores. A JPEG keeps the pixels it already has.
-  - q: Which images can I convert?
-    a: PNG, JPEG, QOI, TGA and Netpbm files, and BMP files too, which are written again in a clean layout.
 ---
 
 ## How it works
@@ -30,4 +30,6 @@ Convert to BMP when a program asks for it: a legacy editor, a game or tool that 
 
 ## What you get
 
-The converter writes the smallest BMP layout that keeps every pixel: an 8-bit gray palette for gray images, 24-bit color for ordinary images, and 32-bit color with alpha only when some pixel is transparent. Images with 16 bits per channel are reduced to 8 bits. Expect the file to be much larger than a PNG or JPEG of the same image, usually several times larger.
+The converter writes the smallest BMP layout that keeps every pixel: an 8-bit gray palette for gray images, 24-bit color for ordinary images, and 32-bit color with alpha only when some pixel is transparent.
+
+How much the file grows depends on what you start from. A JPEG photo grows the most, since JPEG is by far the most compact format here. TGA, QOI and PNG files grow less, and Netpbm files stay about the same size, since they are uncompressed too. Images with 16 bits per channel, which PNG and Netpbm can hold, are reduced to 8 bits. Color profiles are not carried over.

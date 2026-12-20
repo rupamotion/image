@@ -17,7 +17,7 @@ faq:
 ## How it works
 
 1. Drop your PNG files onto the page.
-2. Choose a quality. 80 is the default and suits most photos.
+2. Choose a quality. Start at the default of 80 and go lower only if you need a smaller file.
 3. Download the JPG files and compare their size with the originals.
 
 ## When a JPG makes sense
@@ -28,6 +28,6 @@ For screenshots of text, logos, icons and diagrams, the opposite is true. Sharp 
 
 ## What you get
 
-The image is encoded with an in-house JPEG encoder at the quality you choose. It uses its own quantization tables, tunes each block for the smallest file at the same visual quality, and writes Huffman tables and progressive scans made for the image. Gray images are stored with a single channel, which saves more.
+Your PNG goes through the same in-house encoder as the [JPEG Compressor](/compress-jpeg/), at the quality you choose.
 
-JPEG has no transparency, so any transparent areas are filled with white. If your PNG has a transparent background that must stay transparent, JPEG is the wrong format.
+Leaving PNG means giving a few things up. Transparent and partly transparent areas are blended over white, so a logo on a transparent background ends up in a white box. A 16-bit PNG is rounded to 8 bits per channel, the most JPEG stores. And the exact pixels are gone for good: if you might edit the image again, keep the PNG as well. A gray PNG stays gray and is stored with a single channel, which keeps the JPEG smaller.

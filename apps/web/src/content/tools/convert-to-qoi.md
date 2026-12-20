@@ -8,10 +8,10 @@ faq:
     a: QOI, the Quite OK Image Format, is a simple lossless image format designed to be very fast to encode and decode. Its whole specification fits on a single page.
   - q: Is QOI smaller than PNG?
     a: Usually not. QOI files are typically larger than a well-compressed PNG of the same image. You choose QOI for speed and simplicity, not for size.
+  - q: Which images can I convert to QOI?
+    a: PNG, JPEG, BMP, TGA and Netpbm files. Each keeps its pixels exactly, apart from 16-bit images, which are reduced to 8 bits per channel since that is what QOI stores.
   - q: Does QOI keep transparency?
     a: Yes. The file is written with an alpha channel when any pixel is transparent, and without one otherwise.
-  - q: Is converting to QOI lossless?
-    a: Yes for 8-bit images, which keep every pixel exactly. QOI stores 8 bits per channel, so a 16-bit PNG is reduced to 8 bits.
 ---
 
 ## How it works
@@ -30,6 +30,6 @@ Choose QOI when decoding speed matters more than file size: textures and sprites
 
 QOI is not a format for the web, since browsers do not open it. For sharing and websites, the [PNG Compressor](/compress-png/) gives exact pixels in a smaller file.
 
-## What you get
+## What to expect from each source
 
-The file is RGB, or RGBA when some pixel is transparent. Every 8-bit pixel is kept exactly. Images with 16 bits per channel are reduced to 8 bits, since that is what QOI stores. Expect the file to be larger than an optimized PNG, and usually much smaller than a BMP of the same image.
+BMP and Netpbm files usually get much smaller, since they were not compressed at all, and TGA files often shrink too. A JPEG photo usually grows a lot, because JPEG's lossy compression is far more compact than any lossless format. PNG files usually grow somewhat; [PNG to QOI](/png-to-qoi/) explains why. Either way the file is RGB, or RGBA when some pixel is transparent, and every 8-bit pixel is kept exactly.

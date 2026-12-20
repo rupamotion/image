@@ -16,7 +16,7 @@ faq:
 
 ## How it works
 
-1. Drop your JPG or JPEG photos onto the page.
+1. Drop the JPG or JPEG photos you want as PNG.
 2. Each photo is decoded on your device and saved as a PNG with exactly the same pixels, compressed as small as PNG allows.
 3. Download the PNG files. Each one shows its size next to the original.
 

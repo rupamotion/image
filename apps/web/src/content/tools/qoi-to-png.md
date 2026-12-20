@@ -17,7 +17,7 @@ faq:
 ## How it works
 
 1. Drop your QOI files onto the page.
-2. Each image is decoded on your device and saved as a PNG with exactly the same pixels.
+2. Each QOI image is read on your device and compressed as a PNG with the same pixels.
 3. Download the PNG files and open them anywhere.
 
 ## QOI and PNG
@@ -28,6 +28,8 @@ PNG is lossless too, so moving from QOI to PNG keeps every pixel. It takes a lit
 
 ## What you get
 
-The PNG is written by the same optimizer as the [PNG Compressor](/compress-png/). It picks the smallest layout that keeps every pixel, such as a palette or gray when the image allows, tries several filter strategies, and checks the result pixel for pixel before you get it.
+The PNG is written by the same optimizer as the [PNG Compressor](/compress-png/), and checked pixel for pixel before you get it.
+
+This is where PNG gains the most over QOI. QOI always stores full RGB or RGBA pixels, even for a gray image or one with a handful of colors. PNG can store such images as gray, or as a palette with 1, 2, 4 or 8 bits per pixel, so sprites, pixel art and interface graphics often shrink the most.
 
 Going the other way is just as easy. [PNG to QOI](/png-to-qoi/) turns the file back into QOI with the same pixels.

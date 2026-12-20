@@ -28,6 +28,8 @@ Choose BMP to JPG for photos, scans of photos and other images with soft detail,
 
 ## What you get
 
-The image is encoded with an in-house JPEG encoder at the quality you choose. It uses its own quantization tables, tunes each block for the smallest file at the same visual quality, and writes Huffman tables and progressive scans made for the image. Gray images are stored with one channel. Transparent pixels, which some 32-bit BMP files have, are blended over white.
+The bitmap goes through the same in-house encoder as the [JPEG Compressor](/compress-jpeg/), at the quality you choose.
+
+Most BMP files are plain 24-bit color, which is exactly what JPEG expects. A 32-bit BMP may carry an alpha channel, and its transparent pixels are blended over white. Many programs write a 32-bit BMP whose alpha is zero everywhere without meaning it, so such an alpha channel is treated as fully opaque and your picture does not turn white. Palette BMPs with 1, 4 or 8 bits per pixel are often icons or diagrams, which usually stay sharper as PNG. A bitmap with only gray pixels becomes a gray JPEG with a single channel.
 
 Want to go smaller still? Lower the quality a little and compare the result with the original before you download it.

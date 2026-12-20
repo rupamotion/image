@@ -4,30 +4,28 @@ description: Turn PNG images into lossless QOI files that decode very fast, for 
 h1: PNG to QOI
 lead: Turn a PNG into a QOI file, lossless and very fast to decode.
 faq:
-  - q: Is the QOI file smaller than the PNG?
-    a: Usually not. QOI trades size for speed, so its files are typically larger than an optimized PNG. Choose it when fast loading or simple code matters more than size.
-  - q: Do I lose any quality?
-    a: Not for ordinary 8-bit PNG images, which keep every pixel. QOI stores 8 bits per channel, so a 16-bit PNG is reduced to 8 bits.
-  - q: Does QOI keep transparency?
+  - q: Why is the QOI file larger than my PNG?
+    a: QOI trades size for speed, and an optimized PNG is usually smaller. A PNG stored as gray or as a palette grows the most, because QOI always stores full RGB or RGBA pixels.
+  - q: What do I lose by leaving PNG?
+    a: Not the pixels of an ordinary 8-bit PNG, which are kept exactly. A 16-bit PNG is reduced to 8 bits per channel, and a color profile, gamma or text in the PNG is not carried over.
+  - q: Does QOI keep the transparency of my PNG?
     a: Yes. When any pixel of the PNG is transparent, the QOI file keeps an alpha channel. Otherwise it is written without one.
-  - q: Can I open QOI files in my browser?
-    a: Most browsers and viewers do not open QOI yet. It is meant for programs that load it themselves. To share an image, keep it as PNG.
+  - q: Can I still share the QOI file?
+    a: Most browsers and viewers do not open QOI yet. It is meant for programs that load it themselves, so keep the PNG for sharing.
 ---
 
 ## How it works
 
 1. Drop your PNG files onto the page.
-2. Each image is decoded on your device and written as QOI, keeping every pixel.
+2. Each PNG is decoded on your device and its pixels are written as QOI.
 3. Download the QOI files for your game, app or tool.
 
-## Why convert PNG to QOI
+## Why leave PNG for QOI
 
-PNG compresses well, but decoding it takes real work: inflating the compressed data and undoing a filter on every row. QOI, the Quite OK Image Format, skips most of that. It stores each pixel as a run, a reference to a recent color, or a small difference from the pixel before, so reading it is very fast and the code to do it is short.
+PNG compresses well, but reading it takes real work: inflating the compressed data and undoing a filter on every row. That work adds up when a game loads hundreds of sprites at start, or a tool reads the same frames again and again. [QOI](/convert-to-qoi/) skips most of it, so it decodes much faster and the code to read it is short, which also spares your project a PNG library.
 
-That makes QOI a good fit for game assets loaded at start, image sequences a program writes and reads many times, and projects where you would rather not depend on a PNG library. If you are writing your own image loader, QOI is also one of the easiest formats to start with.
+## What you give up
 
-## What to expect
+Size, mostly. The QOI file is usually larger than your PNG, and the gap is widest when the PNG was optimized. PNG can store an image as gray, or as a palette with 1, 2, 4 or 8 bits per pixel. QOI cannot: every pixel becomes full RGB, or RGBA when some pixel is transparent. So icons, pixel art and [lossy PNG](/lossy-png/) files grow the most.
 
-The QOI file will usually be larger than your PNG, especially when the PNG was already optimized. That is the trade for speed. Every 8-bit pixel is kept exactly, and the file is RGBA when some pixel is transparent and RGB otherwise. A 16-bit PNG is reduced to 8 bits per channel.
-
-To turn QOI files back into PNG for sharing, use [QOI to PNG](/qoi-to-png/), which keeps the same pixels.
+A 16-bit PNG is reduced to 8 bits per channel, the most QOI stores. Extras such as a color profile, gamma or text are not carried over, and most browsers cannot show the result. Keep the PNG as your master copy, and use [QOI to PNG](/qoi-to-png/) if you ever need one back.

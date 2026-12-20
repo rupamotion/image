@@ -28,6 +28,8 @@ PNG keeps the same pixels and the same transparency, opens in every browser and 
 
 ## What you get
 
-The PNG is written by the same optimizer as the [PNG Compressor](/compress-png/). It picks the smallest layout that keeps every pixel, tries several filter strategies, and checks the result pixel for pixel. If you need TGA again later, converting the PNG back with [Convert to TGA](/convert-to-tga/) gives the same pixels.
+The PNG is written by the same optimizer as the [PNG Compressor](/compress-png/), and checked pixel for pixel. If you need TGA again later, [Convert to TGA](/convert-to-tga/) gives the same pixels back.
+
+TGA files can store their rows from the bottom up or from right to left. The converter reads the file's origin and writes the PNG the right way round. Color-mapped TGA files with 256 colors or fewer can become palette PNGs, and 15 and 16-bit TGA colors are widened to 8 bits per channel. An alpha channel that is zero everywhere is treated as no transparency, so a texture whose alpha was never filled in does not turn invisible.
 
 Because TGA files have no signature at the start, they are recognised by the `.tga` extension. A file renamed to something else may not be read as TGA.

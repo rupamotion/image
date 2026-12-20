@@ -28,6 +28,8 @@ PNG stores exactly the same pixels, with lossless compression. Large areas of on
 
 ## What you get
 
-The PNG is written with the same optimizer as the [PNG Compressor](/compress-png/). It picks the smallest layout that keeps every pixel, such as a palette or gray when the image allows, tries several filter strategies, and checks the result pixel for pixel. Nothing about the image changes except the size.
+Your bitmap is compressed by the same optimizer as the [PNG Compressor](/compress-png/), and the PNG is checked against it pixel for pixel.
+
+Old bitmaps benefit in particular ways. A BMP with 256 colors or fewer can become a palette PNG at 1, 2, 4 or 8 bits per pixel, so a 16-color bitmap stays tiny. RLE compressed bitmaps are unpacked and compressed far better. In 16-bit BMP files, which store only 5 or 6 bits per channel, colors are widened to 8 bits the same way browsers show them, so the PNG looks as the BMP did.
 
 PNG opens in every browser, editor and operating system, so it is a safe replacement for BMP in almost every case. If the image is a photo you only want to share, [BMP to JPG](/bmp-to-jpg/) gives an even smaller file, at the cost of a little detail.
