@@ -151,6 +151,8 @@ fn tile_histogram(residuals: impl Iterator<Item = u32>) -> ([[u32; 256]; 4], u32
 
 /// Chooses a predictor per tile of `1 << bits` pixels, each the one that adds
 /// the fewest bits to the residuals chosen so far, and returns the modes.
+/// (Choosing each tile again against all the others' residuals was tried: it
+/// made photographs slightly larger.)
 pub(crate) fn choose_predictors(argb: &[u32], width: usize, bits: u8, modes: &[u8]) -> Vec<u8> {
     let height = argb.len() / width;
     let tile = 1_usize << bits;
@@ -383,8 +385,10 @@ pub(crate) const fn bundle_bits(len: usize) -> u8 {
 }
 
 /// The image of palette indexes, packed `1 << bundle_bits` to a pixel, and
-/// its width.
+/// its width. `colors` may be in any order.
 pub(crate) fn index_image(argb: &[u32], width: usize, colors: &[u32]) -> (Vec<u32>, usize) {
+    let mut lookup: Vec<(u32, u32)> = colors.iter().zip(0..).map(|(&c, i)| (c, i)).collect();
+    lookup.sort_unstable();
     let height = argb.len() / width;
     let bits = bundle_bits(colors.len());
     let per = 1_usize << bits;
@@ -398,7 +402,8 @@ pub(crate) fn index_image(argb: &[u32], width: usize, colors: &[u32]) -> (Vec<u3
             let index = match last {
                 Some((color, index)) if color == p => index,
                 _ => {
-                    let found = colors.binary_search(&p).unwrap_or(0) as u32;
+                    let found =
+                        lookup.binary_search_by_key(&p, |&(c, _)| c).map_or(0, |at| lookup[at].1);
                     last = Some((p, found));
                     found
                 }

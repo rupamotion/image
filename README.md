@@ -9,7 +9,7 @@ One Rust core, three ways to use it:
 - **Web app**: drag, drop, done, entirely in your browser; one page per task, with a ZIP download for several files
 
 > [!WARNING]
-> Early development. PNG optimization (lossless and lossy), JPEG compression, and conversion between PNG, JPEG, BMP, QOI, Netpbm and TGA work today; WebP is next. Nothing is stable before 1.0.
+> Early development. PNG optimization (lossless and lossy), JPEG compression, WebP (lossless and lossy), and conversion between PNG, JPEG, WebP, BMP, QOI, Netpbm and TGA work today. Nothing is stable before 1.0.
 
 ## Why
 
@@ -26,6 +26,8 @@ npx @rupamotion/image optimize *.png --in-place     # smaller, identical pixels
 npx @rupamotion/image optimize *.png --lossy -d small   # about a third of the size, quality 80
 npx @rupamotion/image optimize *.jpg --in-place     # JPEG too: smaller, identical pixels
 npx @rupamotion/image optimize *.jpg -q 75 -d small     # JPEG encoded again at quality 75
+npx @rupamotion/image convert *.jpg --to webp -q 80     # lossy WebP, about cwebp's quality 80
+npx @rupamotion/image convert logo.png --to webp        # lossless WebP, identical pixels
 npx @rupamotion/image convert scan.bmp --to png
 npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
 npx @rupamotion/image formats
@@ -37,6 +39,7 @@ import { convert, detectFormat, optimize } from "@rupamotion/image";
 const smaller = await optimize(pngBytes); // same pixels, fewer bytes
 const tiny = await optimize(pngBytes, { mode: "lossy", quality: 80 }); // up to 256 colors
 const png = await convert(bmpBytes, "png"); // Uint8Array
+const webp = await convert(jpegBytes, "webp", { quality: 80 }); // lossy WebP
 await detectFormat(bytes); // "png", "jpeg", "webp", ... or null
 ```
 
@@ -54,7 +57,8 @@ rupamotion-image = "0.0"
 | BMP, QOI                           |      ✅      |         ✅         |     ✅      |
 | Netpbm (PBM/PGM/PPM/PAM)           |      ✅      |         ✅         | PGM/PPM/PAM |
 | TGA                                | by extension |         ✅         |     ✅      |
-| WebP, GIF                          |      ✅      |      planned       |   planned   |
+| WebP (lossless and lossy)          |      ✅      |         ✅         |     ✅      |
+| GIF                                |      ✅      |      planned       |   planned   |
 | ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |    later    |
 | HEIF/HEIC                          |      ✅      | under legal review |     no      |
 

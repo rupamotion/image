@@ -25,18 +25,19 @@
 
 ## Crates
 
-| Directory            | Crate                      | Role                                                                                               |
-| -------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `crates/core`        | `rupamotion-image-core`    | Image model, pixel formats, format detection, limits, errors, codec traits. No dependencies.       |
-| `crates/image`       | `rupamotion-image`         | The crate users depend on. Re-exports core; each codec is a Cargo feature.                         |
-| `crates/png`         | `rupamotion-image-png`     | PNG encoder and lossless optimizer, with its own DEFLATE encoder. Decodes through the `png` crate. |
-| `crates/jpeg`        | `rupamotion-image-jpeg`    | JPEG encoder, baseline and progressive. Decodes through the `zune-jpeg` crate.                     |
-| `crates/webp`, `gif` | `rupamotion-image-*`       | One codec each, to come. Encoders and optimizers written in-house.                                 |
-| `crates/basic`       | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                              |
-| `crates/quant`       | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
-| `crates/metrics`     | `rupamotion-image-metrics` | SSIM (as ffmpeg computes it) and PSNR, used to tune JPEG; perceptual metrics to come.              |
-| `crates/cli`         | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
-| `crates/wasm`        | not published              | wasm-bindgen layer, built once per codec group into the modules of `@rupamotion/image`.            |
+| Directory        | Crate                      | Role                                                                                               |
+| ---------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `crates/core`    | `rupamotion-image-core`    | Image model, pixel formats, format detection, limits, errors, codec traits. No dependencies.       |
+| `crates/image`   | `rupamotion-image`         | The crate users depend on. Re-exports core; each codec is a Cargo feature.                         |
+| `crates/png`     | `rupamotion-image-png`     | PNG encoder and lossless optimizer, with its own DEFLATE encoder. Decodes through the `png` crate. |
+| `crates/jpeg`    | `rupamotion-image-jpeg`    | JPEG encoder, baseline and progressive. Decodes through the `zune-jpeg` crate.                     |
+| `crates/webp`    | `rupamotion-image-webp`    | WebP encoders, lossless (VP8L) and lossy (VP8, alpha in VP8L). Decodes through `image-webp`.       |
+| `crates/gif`     | `rupamotion-image-gif`     | GIF codec, to come. Encoder and decoder written in-house.                                          |
+| `crates/basic`   | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                              |
+| `crates/quant`   | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
+| `crates/metrics` | `rupamotion-image-metrics` | SSIM (as ffmpeg computes it) and PSNR, used to tune JPEG; perceptual metrics to come.              |
+| `crates/cli`     | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
+| `crates/wasm`    | not published              | wasm-bindgen layer, built once per codec group into the modules of `@rupamotion/image`.            |
 
 ## Processing pipeline
 
@@ -81,10 +82,34 @@ Without a quality, `optimize` makes a JPEG smaller without changing a pixel, as 
 
 Decoding goes through `zune-jpeg`, which is actively fuzzed; `jpeg-decoder` would give a WebAssembly module half the size, but panics on some malformed files (a baseline frame of two components), and a panic aborts the process. JFIF places subsampled chroma between the samples it covers; ffmpeg places it as MPEG video does, half a chroma sample to the left, so ffmpeg's and libjpeg's decodes of the same 4:2:0 file differ slightly (the fixtures and interop tests allow for that).
 
+## WebP encoding
+
+`crates/webp` writes both kinds of WebP with in-house code; `image-webp` (the decoder of the `image` crate, fuzzed upstream) reads them.
+
+**Lossless** (`crates/webp/src/lossless/`, VP8L):
+
+1. **Plans**: a palette (color indexing, pixels packed 2, 4 or 8 to a byte when there are at most 16 colors) when there are at most 256 colors; spatial prediction after subtracting green, with a cross-color transform; and the pixels as they are, which wins on screenshots and flat graphics, where prediction breaks up the repeated shapes copies would find. Each plan is coded in full, on its own core, and the smallest stream wins; `max` also tries other tile sizes and prediction without subtracting green.
+2. **Transforms** are chosen per tile: of the 14 predictors, the one that adds the fewest bits to the entropy of the residuals chosen so far (per channel); for cross-color, green-to-red for the red residuals, then green-to-blue and red-to-blue for the blue ones, by a coarse search refined in halving steps.
+3. **Copies**: hash chains over pairs of pixels, plus the pixel to the left and the one above, which the 2D distance codes make cheap; a match longer than 64 pixels carries on to the next pixel without a search. The color cache size (none, or 2 to 1024 entries) is the one whose estimated cost is lowest on a greedy parse; since every pixel enters the cache in order, whether a pixel hits it does not depend on the parse.
+4. **Parse**: a shortest path over the pixels, each step a literal, a cache hit or a copy from the longest match, the pixel to the left or the one above, at every length up to 16 and at the last length of each length code beyond (lengths within a code cost the same). Costs come from the symbols of the parse before, for two rounds (three at `max`) while a round helps.
+5. **Codes**: one histogram per tile, clustered (tiles with similar entropy start together, then random and finally exhaustive pairwise merges while a merge saves bits, then each tile goes to the cluster that codes it best); the image is written with one group of codes or with meta codes per tile, whichever is smaller, at a few tile sizes. Prefix codes are length-limited by package-merge (shared code with the PNG crate, copied so neither depends on the other) and their lengths are run-length coded, trailing zeros trimmed where that is shorter.
+6. **Self-check**: the file is decoded and must give back every pixel, including the color of fully transparent ones.
+
+**Lossy** (`crates/webp/src/lossy/`, VP8 key frame):
+
+1. **Color**: RGB to YUV 4:2:0 with libwebp's BT.601 matrix, chroma averaged over 2×2 pixels; planes padded to whole macroblocks by repeating edges. Alpha goes into an `ALPH` chunk, coded by the lossless encoder (alpha in the green channel), so it stays exact.
+2. **Segments**: each macroblock's activity is the log of the mean magnitude of its luma AC coefficients; k-means puts the macroblocks into four segments, and each segment's quantizer step follows its activity (`step · 2^(0.25 · (activity − mean))`): finer in smooth areas, where loss shows, coarser in texture, which hides it. This is what makes files smaller at equal SSIM; it costs a little at equal PSNR.
+3. **Modes**: every macroblock is predicted as the decoder will predict it, from reconstructed pixels (prediction in `predict.rs` mirrors the decoder, edges and above-right pixels included). The four 16×16 modes and, block by block, the ten 4×4 modes (six at `fast`) are each transformed, quantized with a dead zone, reconstructed and scored as squared error plus λ times their bits (mode bits from the fixed key frame probabilities with their contexts, token bits from the token probabilities and the neighbors' coefficient flags), with λ proportional to the square of the segment's AC step. The four chroma modes are chosen the same way. A trellis search for the levels was tried and dropped: it lowered the squared error per byte but lost on SSIM.
+4. **Two passes**: the second pass decides again with token probabilities fitted to the first, so mode decisions price tokens as they will be coded. Token probabilities are then fitted to the frame and each written only where the update pays for its header bits; macroblocks without coefficients are flagged skipped.
+5. **Loop filter**: the filter level does not change any coded data, so the frame is written with a few levels per segment (proportional to each segment's quantizer index), decoded, and the one with the best SSIM against the original is kept.
+6. **Quality**: the quantizer index for a quality is computed as cwebp computes it, so a quality gives about the visual quality cwebp gives at the same number.
+
+**Optimizing** a WebP without a quality keeps every pixel: a lossless file is coded again; a lossy file keeps its VP8 data in a new container that drops Exif and XMP (unless kept), keeps the color profile, and codes the alpha plane again when that is smaller, and the result must decode to the same pixels. With a quality, the file is also encoded again lossily, and the smallest result wins. The input comes back when nothing is smaller.
+
 ## Testing
 
 - **Unit tests** in every codec cover each variant, malformed headers, truncation at every byte, and "decompression bomb" headers that must fail before allocating.
-- **Fixtures** (`tests/fixtures`) are written by ffmpeg, plus hand-made PNG edge cases and JPEG variants written by libjpeg through Pillow (progressive, restart markers, gray, CMYK); our decoder must produce the pixels ffmpeg decodes from the same file (JPEG within a small tolerance, see above).
+- **Fixtures** (`tests/fixtures`) are written by ffmpeg, plus hand-made PNG edge cases, JPEG variants written by libjpeg through Pillow (progressive, restart markers, gray, CMYK) and WebP files written by libwebp through ffmpeg; our decoder must produce the pixels ffmpeg decodes from the same file (JPEG and lossy WebP within a tolerance, since ffmpeg places or repeats chroma differently).
 - **Interop** (`crates/image/tests/interop.rs`): ffmpeg must decode our encoders' output to exactly our pixels, or, for JPEG, to pixels close to our decoder's.
 - **Mutation test** (`crates/image/tests/robustness.rs`): corrupted fixtures must never panic any decoder, and any image a decoder accepts must round trip through every lossless encoder and encode as JPEG at the same size; any JPEG accepted must optimize losslessly to the same pixels.
 - **Self-checks**: every PNG the encoder writes, and every JPEG optimized losslessly, is decoded again and compared with its input before it is returned.
@@ -96,7 +121,7 @@ Decoding goes through `zune-jpeg`, which is actively fuzzed; `jpeg-decoder` woul
 - **Errors, never panics.** Malformed input is an `Error`. Clippy denies `unwrap`, indexing and unchecked arithmetic in library code.
 - **No `unsafe`** anywhere in the workspace.
 - **No I/O in the core.** Crates take and return bytes. Files are the CLI's job, and networking is banned (`deny.toml`).
-- **Features cut size.** Each codec is optional, so a WASM build that only needs PNG carries only PNG. The npm package ships one module per codec group (`WASM_MODULES` in `xtask`: `basic` for BMP, QOI, Netpbm and TGA, `png` for PNG, `jpeg` for JPEG) and loads each the first time a format needs it, so a page that only handles PNG never downloads the rest. Every module has the same exports; converting between formats of two modules passes raw pixels from one (`decodeRaw`) to the other (`encodeRaw`). The list of formats and what each supports is generated at build time (`wasm/formats.js`), so it needs no module, and detection runs in the module the first bytes point to.
+- **Features cut size.** Each codec is optional, so a WASM build that only needs PNG carries only PNG. The npm package ships one module per codec group (`WASM_MODULES` in `xtask`: `basic` for BMP, QOI, Netpbm and TGA, `png` for PNG, `jpeg` for JPEG, `webp` for WebP) and loads each the first time a format needs it, so a page that only handles PNG never downloads the rest. Every module has the same exports; converting between formats of two modules passes raw pixels from one (`decodeRaw`) to the other (`encodeRaw`). The list of formats and what each supports is generated at build time (`wasm/formats.js`), so it needs no module, and detection runs in the module the first bytes point to.
 - **One version for everything.** Crates and npm packages are released together (`cargo xtask version`).
 
 ## Distribution

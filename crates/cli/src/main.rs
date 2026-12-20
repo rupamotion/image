@@ -23,9 +23,9 @@ Usage:
   rupa-image <command> [options]
 
 Commands:
-  optimize <file>... --in-place     Make PNG and JPEG files smaller without changing a pixel
+  optimize <file>... --in-place     Make PNG, JPEG and WebP files smaller without changing a pixel
   optimize <file>... --lossy -d <dir>  ...or much smaller: PNG with up to 256 colors,
-                                    JPEG encoded again at a quality
+                                    JPEG and WebP encoded again at a quality
   optimize <file>... -d <dir>       ...writing the results to another directory
   convert <file>... --to <format>   Convert files, writing <name>.<ext> next to each
   convert <file> -o <output>        Convert one file; the format follows the extension
@@ -37,16 +37,18 @@ Options for optimize and convert:
   -d, --out-dir <dir>    Directory for outputs (created if missing)
   -e, --effort <level>   fast, default or max: how hard to search for a small file
       --lossy            Lossy mode at quality 80: PNG with up to 256 colors and
-                         dithering, JPEG encoded again
+                         dithering, JPEG encoded again, lossy WebP
   -q, --quality <0-100>  Lossy mode at this quality (implies --lossy). PNGs that
                          cannot reach it stay lossless; for JPEG output it is
-                         the usual JPEG quality (80 when not given)
+                         the usual JPEG quality (80 when not given), for WebP
+                         about what cwebp gives at that number. WebP without
+                         it is lossless
       --force            Overwrite existing output files
 Optimize only:
       --in-place         Replace each input with its optimized version
       --keep-metadata    Keep text, time and Exif chunks (color profiles are always kept)
 Convert only:
-  -t, --to <format>      Output format, such as png, jpeg, qoi, bmp, pnm or tga
+  -t, --to <format>      Output format, such as png, jpeg, webp, qoi, bmp, pnm or tga
   -f, --from <format>    Input format, when it cannot be detected (TGA)
 
 Options:

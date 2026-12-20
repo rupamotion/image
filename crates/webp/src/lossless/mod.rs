@@ -33,10 +33,15 @@ const ALL_MODES: [u8; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Plan {
     /// Color indexing, with the palette's indexes coded as they are.
+    /// (Predicting the indexes, with the palette ordered so that touching
+    /// colors get nearby indexes, was tried: it never won on our corpus.)
     Palette,
     /// Spatial prediction with tiles of `1 << bits`, optionally after
     /// subtracting green, followed by cross-color.
     Predict { subtract_green: bool, bits: u8 },
+    /// Green subtracted from red and blue, nothing else: flat graphics with
+    /// colors that vary together.
+    SubtractGreen,
     /// The pixels as they are.
     Plain,
 }
@@ -82,6 +87,11 @@ fn encode_plan(argb: &[u32], width: usize, plan: Plan, effort: Effort) -> BitWri
                 apply_multipliers(&mut image, width, cc_bits, &multipliers);
             }
         }
+        Plan::SubtractGreen => {
+            w.put(1, 1);
+            w.put(2, 2);
+            subtract_green(&mut image);
+        }
         Plan::Plain => {}
     }
     w.put(0, 1);
@@ -89,19 +99,16 @@ fn encode_plan(argb: &[u32], width: usize, plan: Plan, effort: Effort) -> BitWri
     // The main image with one group of codes, or meta codes per tile.
     let mut best = BitWriter::default();
     write_image(&mut best, width_now, &parse.symbols, parse.cache_bits, None, true);
-    let meta_bits: &[u8] = match effort {
-        Effort::Fast => &[5],
-        Effort::Max => &[3, 4, 5, 6, 7],
-        _ => &[4, 5, 6],
+    // Tile sizes from the smallest the tile count allows: small images get
+    // small tiles.
+    let smallest = cluster::tile_bits(width_now, height, 2);
+    let tries: u8 = match effort {
+        Effort::Fast => 1,
+        Effort::Max => 5,
+        _ => 3,
     };
     if parse.symbols.len() > 64 {
-        let mut tried = Vec::new();
-        for &bits in meta_bits {
-            let bits = cluster::tile_bits(width_now, height, bits);
-            if tried.contains(&bits) {
-                continue;
-            }
-            tried.push(bits);
+        for bits in (smallest..smallest + tries).filter(|&b| b <= 9) {
             let meta = cluster::cluster(&parse.symbols, width_now, height, parse.cache_bits, bits);
             if meta.tiles.iter().all(|&g| g == 0) {
                 continue;
@@ -125,30 +132,35 @@ fn encode_plan(argb: &[u32], width: usize, plan: Plan, effort: Effort) -> BitWri
 }
 
 /// The plans worth trying for these pixels at this effort.
-fn plans(argb: &[u32], effort: Effort) -> Vec<Plan> {
+fn plans(argb: &[u32], width: usize, effort: Effort) -> Vec<Plan> {
     let mut plans = Vec::new();
     let colors = palette(argb).map_or(usize::MAX, |p| p.len());
     if colors <= 256 {
         plans.push(Plan::Palette);
     }
+    // Predictor tiles as small as a bounded tile count allows (4×4 pixels
+    // for small images), as libwebp chooses them at its slowest setting.
+    let bits = cluster::tile_bits(width, argb.len() / width.max(1), 2).min(5);
     match effort {
         Effort::Fast => {
             if plans.is_empty() {
-                plans.push(Plan::Predict { subtract_green: true, bits: 4 });
+                plans.push(Plan::Predict { subtract_green: true, bits: bits.max(4) });
                 plans.push(Plan::Plain);
             }
         }
         Effort::Max => {
-            for bits in [3, 4, 5] {
+            for bits in [bits, bits + 1, bits + 2] {
                 plans.push(Plan::Predict { subtract_green: true, bits });
             }
-            plans.push(Plan::Predict { subtract_green: false, bits: 4 });
+            plans.push(Plan::Predict { subtract_green: false, bits });
+            plans.push(Plan::SubtractGreen);
             plans.push(Plan::Plain);
         }
         _ => {
             // Prediction suits photographs; flat graphics and text compress
             // far better as they are, where copies find repeated shapes.
-            plans.push(Plan::Predict { subtract_green: true, bits: 4 });
+            plans.push(Plan::Predict { subtract_green: true, bits });
+            plans.push(Plan::SubtractGreen);
             plans.push(Plan::Plain);
         }
     }
@@ -158,13 +170,8 @@ fn plans(argb: &[u32], effort: Effort) -> Vec<Plan> {
 /// The smallest coded image stream (transforms and main image, no header)
 /// over the candidate plans.
 pub(crate) fn encode_stream(argb: &[u32], width: usize, effort: Effort) -> BitWriter {
-    let plans = plans(argb, effort);
+    let plans = plans(argb, width, effort);
     let results = parallel::map(&plans, |&plan| encode_plan(argb, width, plan, effort));
-    if std::env::var_os("RUPA_DEBUG").is_some() {
-        for (p, r) in plans.iter().zip(&results) {
-            eprintln!("{p:?}: {} bytes", r.bit_len() / 8);
-        }
-    }
     results.into_iter().min_by_key(BitWriter::bit_len).unwrap_or_default()
 }
 

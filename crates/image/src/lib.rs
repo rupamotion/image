@@ -18,9 +18,9 @@
 //!
 //! Everything runs in memory. Nothing is written to disk or sent over the network.
 //!
-//! The API is unstable until 1.0. PNG, JPEG, BMP, QOI, Netpbm and TGA can be
-//! read and written; PNG can be optimized losslessly or lossily, JPEG lossily.
-//! Other formats are only detected so far.
+//! The API is unstable until 1.0. PNG, JPEG, WebP, BMP, QOI, Netpbm and TGA
+//! can be read and written; PNG, JPEG and WebP can be optimized losslessly or
+//! lossily. Other formats are only detected so far.
 
 pub use rupamotion_image_core::{
     Decoder, Effort, Encoder, Error, Format, Image, LimitKind, Limits, PixelFormat, Reader, Result,
@@ -51,7 +51,9 @@ pub struct EncodeOptions {
     /// good default); `None` keeps every pixel. PNG reduces the image to a
     /// palette of at most 256 colors with dithering, and stays lossless when
     /// no palette reaches the quality. JPEG, always lossy, uses it as the
-    /// usual JPEG quality, 80 when `None`. Lossless formats ignore it.
+    /// usual JPEG quality, 80 when `None`. WebP is lossy with it (about the
+    /// quality cwebp gives at the same number) and lossless without it.
+    /// Lossless formats ignore it.
     pub quality: Option<u8>,
 }
 
@@ -67,8 +69,8 @@ pub struct OptimizeOptions {
     /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
     /// good default); `None` keeps every pixel. PNG reduces the image to a
     /// palette of at most 256 colors with dithering, and stays lossless when
-    /// no palette reaches the quality. JPEG is encoded again at this quality
-    /// (or optimized losslessly, if that is smaller).
+    /// no palette reaches the quality. JPEG and WebP are encoded again at this
+    /// quality (or optimized losslessly, if that is smaller).
     pub quality: Option<u8>,
 }
 
@@ -218,9 +220,10 @@ pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Re
 }
 
 /// Makes a file smaller, detecting its format: without changing a single
-/// pixel, or in lossy mode with [`OptimizeOptions::quality`]. PNG is encoded
-/// again; JPEG keeps its coefficients and gets new Huffman tables and
-/// progressive scans. Returns the input unchanged when it cannot be made
+/// pixel, or in lossy mode with [`OptimizeOptions::quality`]. PNG and lossless
+/// WebP are encoded again; JPEG keeps its coefficients and gets new Huffman
+/// tables and progressive scans; lossy WebP keeps its image data and loses
+/// metadata. Returns the input unchanged when it cannot be made
 /// smaller.
 ///
 /// # Errors

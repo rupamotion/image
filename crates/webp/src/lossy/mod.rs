@@ -772,15 +772,13 @@ pub(crate) fn encode(rgba: &Image, settings: Settings) -> Result<Vec<u8>> {
     best_filter(&frame, rgba, settings.effort)
 }
 
-/// Weight of a bit against squared error, per squared AC step.
-fn lambda_scale() -> f32 {
-    std::env::var("RUPA_LAMBDA").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02)
-}
+/// Weight of a bit against squared error, per squared AC step (tuned on the
+/// Kodak photographs for the smallest files at equal SSIM and PSNR).
+const LAMBDA_SCALE: f32 = 0.02;
 
-/// How strongly the quantizer follows each macroblock's activity.
-fn sns_strength() -> f32 {
-    std::env::var("RUPA_SNS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.25)
-}
+/// How strongly the quantizer step follows each segment's activity: the step
+/// is multiplied by `2^(SNS_STRENGTH · (activity − mean))`.
+const SNS_STRENGTH: f32 = 0.25;
 
 /// Branch counts of every token in the frame.
 fn token_stats(mbs: &[Mb], mbw: usize) -> Stats {
@@ -861,8 +859,8 @@ fn activity(planes: &Planes) -> Vec<f32> {
 /// quantizer that follows it: coarser where texture hides the loss, finer
 /// in smooth areas, where it shows.
 fn segment(planes: &Planes, index: i32, effort: Effort) -> (Vec<u8>, Vec<Quant>) {
-    let lambda = lambda_scale();
-    let strength = sns_strength();
+    let lambda = LAMBDA_SCALE;
+    let strength = SNS_STRENGTH;
     let single = (vec![0; planes.mbw * planes.mbh], vec![Quant::new(index, 0, 0, lambda)]);
     if matches!(effort, Effort::Fast) || strength <= 0.0 || planes.mbw * planes.mbh < 4 {
         return single;
@@ -948,7 +946,42 @@ fn best_filter(frame: &Frame, original: &Image, effort: Effort) -> Result<Vec<u8
     best.map(|b| b.1).ok_or(Error::Internal { reason: "no loop filter level tried" })
 }
 
-/// Pixels as 8-bit RGBA, as the encoder reads them.
+/// Pixels as 8-bit RGBA, as the encoder reads them. The color of fully
+/// transparent pixels never shows, so each takes the mean color of the
+/// visible pixels of its 8×8 block (or of the block before, when none is
+/// visible): flat areas that cost almost nothing to code.
 pub(crate) fn rgba(image: &Image) -> Result<Image> {
-    image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)
+    let mut rgba = image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)?;
+    if !image.has_transparency() {
+        return Ok(rgba);
+    }
+    let (width, height) = (rgba.width() as usize, rgba.height() as usize);
+    let data = rgba.data_mut();
+    let mut fill = [128_u8; 3];
+    for by in (0..height).step_by(8) {
+        for bx in (0..width).step_by(8) {
+            let pixels = || {
+                (by..(by + 8).min(height))
+                    .flat_map(move |y| (bx..(bx + 8).min(width)).map(move |x| (y * width + x) * 4))
+            };
+            let (mut sum, mut count) = ([0_u32; 3], 0_u32);
+            for at in pixels() {
+                if data[at + 3] > 0 {
+                    for c in 0..3 {
+                        sum[c] += u32::from(data[at + c]);
+                    }
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                fill = sum.map(|v| ((v + count / 2) / count) as u8);
+            }
+            for at in pixels() {
+                if data[at + 3] == 0 {
+                    data[at..at + 3].copy_from_slice(&fill);
+                }
+            }
+        }
+    }
+    Ok(rgba)
 }
