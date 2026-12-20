@@ -24,6 +24,8 @@ rupamotion-image-basic = { path = "crates/basic", version = "0.0.0" }
 lexopt = "0.3"
 # Decoder for complex formats: well tested and fuzzed upstream (docs/architecture.md).
 png = "0.18"
+# Without `std`: smaller in WebAssembly. The SIMD features only build on their architectures.
+zune-jpeg = { version = "0.5", default-features = false, features = ["x86", "neon"] }
 wasm-bindgen = "0.2"
 
 [workspace.lints.rust]

@@ -116,11 +116,12 @@ async function run(row: Row) {
     row.source = byId(await detectFormat(bytes)) ?? byExtension(row.file.name);
     const format = byId(target);
     if (!format) throw new Error(`unknown output format ${target}`);
-    const lossy = target === "png" && mode === "lossy";
+    // JPEG is always lossy; PNG only in lossy mode.
+    const lossy = target === "jpeg" || (target === "png" && mode === "lossy");
     const encoded = await convert(bytes, target, {
       from: row.source?.id,
       effort,
-      ...(lossy ? { mode, quality } : {}),
+      ...(lossy ? { mode: "lossy", quality } : {}),
     });
     const blob = new Blob([encoded], { type: format.mime });
     const url = URL.createObjectURL(blob);
@@ -217,21 +218,21 @@ function onDrop(event: DragEvent) {
             <option value="lossy">Lossy</option>
           </select>
         </label>
-        {#if mode === "lossy"}
-          <label>
-            Quality
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              bind:value={quality}
-              onchange={retarget}
-              aria-valuetext={`${quality}`}
-            />
-            <output>{quality}</output>
-          </label>
-        {/if}
+      {/if}
+      {#if target === "jpeg" || (target === "png" && mode === "lossy")}
+        <label>
+          Quality
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            bind:value={quality}
+            onchange={retarget}
+            aria-valuetext={`${quality}`}
+          />
+          <output>{quality}</output>
+        </label>
       {/if}
     </div>
     {#if rows.length > 0}
@@ -295,6 +296,10 @@ function onDrop(event: DragEvent) {
 
   <div class="notes">
     <p>PNG to PNG is optimized: a smaller file, exactly the same pixels.</p>
+    <p>
+      JPEG is encoded again at the chosen quality; you get the original back if that would not
+      make it smaller.
+    </p>
     <p>
       Lossy mode reduces PNG to at most 256 colors where you cannot tell the difference (quality
       80), often a third of the size. Below the chosen quality, the file stays lossless.

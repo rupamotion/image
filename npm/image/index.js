@@ -8,6 +8,10 @@ const api = createApi({
     new URL("./wasm/basic_bg.wasm", import.meta.url),
   ],
   png: async () => [await import("./wasm/png.js"), new URL("./wasm/png_bg.wasm", import.meta.url)],
+  jpeg: async () => [
+    await import("./wasm/jpeg.js"),
+    new URL("./wasm/jpeg_bg.wasm", import.meta.url),
+  ],
 });
 
 export const convert = api.convert;

@@ -9,7 +9,7 @@ One Rust core, three ways to use it:
 - **Web app**: drag, drop, done, entirely in your browser
 
 > [!WARNING]
-> Early development. PNG optimization (lossless and lossy) and conversion between PNG, BMP, QOI, Netpbm and TGA work today; JPEG and WebP are being built. Nothing is stable before 1.0.
+> Early development. PNG optimization (lossless and lossy), JPEG compression, and conversion between PNG, JPEG, BMP, QOI, Netpbm and TGA work today; WebP is next. Nothing is stable before 1.0.
 
 ## Why
 
@@ -24,6 +24,7 @@ One Rust core, three ways to use it:
 ```sh
 npx @rupamotion/image optimize *.png --in-place     # smaller, identical pixels
 npx @rupamotion/image optimize *.png --lossy -d small   # about a third of the size, quality 80
+npx @rupamotion/image optimize *.jpg -q 75 -d small     # JPEG encoded again at quality 75
 npx @rupamotion/image convert scan.bmp --to png
 npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
 npx @rupamotion/image formats
@@ -48,15 +49,18 @@ rupamotion-image = "0.0"
 | Format                             |    Detect    |        Read        |  Write  |
 | ---------------------------------- | :----------: | :----------------: | :-----: |
 | PNG (lossless and lossy optimizer) |      ✅      |         ✅         |   ✅    |
+| JPEG (baseline and progressive)    |      ✅      |         ✅         |   ✅    |
 | BMP, QOI, Netpbm (PBM/PGM/PPM/PAM) |      ✅      |         ✅         |   ✅    |
 | TGA                                | by extension |         ✅         |   ✅    |
-| JPEG, WebP, GIF                    |      ✅      |      planned       | planned |
+| WebP, GIF                          |      ✅      |      planned       | planned |
 | ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |  later  |
 | HEIF/HEIC                          |      ✅      | under legal review |   no    |
 
 Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. PNG goes further: palettes, 1/2/4-bit depths, color-key transparency, several filter strategies, and our own DEFLATE encoder with near-optimal parsing. PNG and Netpbm keep 16-bit samples; the other formats store 8 bits.
 
 Lossy PNG (`--lossy`, `--quality`, `mode: "lossy"`) reduces the image to a palette of at most 256 colors with adaptive dithering, chosen and checked against a quality target; images that cannot reach it stay lossless, and lossy output is never larger than lossless.
+
+JPEG output uses the usual quality scale (80 by default) with Huffman tables made for each image, 4:2:0 chroma and progressive scans where they are smaller: slightly smaller and closer to the original than libjpeg-turbo at the same quality. Recompressing a JPEG keeps its color profile, turns it upright, removes camera metadata unless asked, and never returns a larger file. Decoding uses the zune-jpeg crate.
 
 Lossless PNG output is smaller than `oxipng -o max`'s, already at the default effort, on each kind of content in our benchmark of real photos, screenshots, graphics and dithered palettes, and lossy output beats a popular web service on size and measured quality for the photograph we tried: see [benches/README.md](benches/README.md) for numbers and how to reproduce them. Everything, including the quantizer and the DEFLATE encoder, is our own code under the MIT license.
 

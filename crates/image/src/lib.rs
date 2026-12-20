@@ -18,8 +18,9 @@
 //!
 //! Everything runs in memory. Nothing is written to disk or sent over the network.
 //!
-//! The API is unstable until 1.0. PNG, BMP, QOI, Netpbm and TGA can be read and
-//! written, and PNG can be optimized losslessly; other formats are only detected so far.
+//! The API is unstable until 1.0. PNG, JPEG, BMP, QOI, Netpbm and TGA can be
+//! read and written; PNG can be optimized losslessly or lossily, JPEG lossily.
+//! Other formats are only detected so far.
 
 pub use rupamotion_image_core::{
     Decoder, Effort, Encoder, Error, Format, Image, LimitKind, Limits, PixelFormat, Reader, Result,
@@ -31,7 +32,7 @@ use rupamotion_image_basic as basic;
 #[cfg(feature = "gif")]
 use rupamotion_image_gif as _;
 #[cfg(feature = "jpeg")]
-use rupamotion_image_jpeg as _;
+use rupamotion_image_jpeg as jpeg;
 #[cfg(feature = "png")]
 use rupamotion_image_png as png;
 #[cfg(feature = "webp")]
@@ -49,7 +50,8 @@ pub struct EncodeOptions {
     /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
     /// good default); `None` keeps every pixel. PNG reduces the image to a
     /// palette of at most 256 colors with dithering, and stays lossless when
-    /// no palette reaches the quality. Lossless formats ignore it.
+    /// no palette reaches the quality. JPEG, always lossy, uses it as the
+    /// usual JPEG quality, 80 when `None`. Lossless formats ignore it.
     pub quality: Option<u8>,
 }
 
@@ -65,7 +67,8 @@ pub struct OptimizeOptions {
     /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
     /// good default); `None` keeps every pixel. PNG reduces the image to a
     /// palette of at most 256 colors with dithering, and stays lossless when
-    /// no palette reaches the quality.
+    /// no palette reaches the quality. JPEG is encoded again at this quality;
+    /// it cannot be optimized losslessly yet.
     pub quality: Option<u8>,
 }
 
@@ -91,22 +94,27 @@ const fn png_format(format: Format) -> bool {
     matches!(format, Format::Png) && cfg!(feature = "png")
 }
 
+const fn jpeg_format(format: Format) -> bool {
+    matches!(format, Format::Jpeg) && cfg!(feature = "jpeg")
+}
+
 /// Whether this build can read `format`.
 #[must_use]
 pub const fn can_decode(format: Format) -> bool {
-    basic_format(format) || png_format(format)
+    basic_format(format) || png_format(format) || jpeg_format(format)
 }
 
 /// Whether this build can write `format`.
 #[must_use]
 pub const fn can_encode(format: Format) -> bool {
-    basic_format(format) || png_format(format)
+    basic_format(format) || png_format(format) || jpeg_format(format)
 }
 
-/// Whether this build can optimize files of `format` instead of re-encoding them.
+/// Whether [`optimize`] can make files of `format` smaller: PNG losslessly
+/// or lossily, JPEG lossily only (with a quality), for now.
 #[must_use]
 pub const fn can_optimize(format: Format) -> bool {
-    png_format(format)
+    png_format(format) || jpeg_format(format)
 }
 
 /// Decodes an image, detecting its format from the first bytes.
@@ -140,6 +148,8 @@ pub fn decode_as(bytes: &[u8], format: Format, limits: &Limits) -> Result<Image>
         Format::Tga => basic::tga::decode(bytes, limits),
         #[cfg(feature = "png")]
         Format::Png => png::decode(bytes, limits),
+        #[cfg(feature = "jpeg")]
+        Format::Jpeg => jpeg::decode(bytes, limits),
         _ => {
             let _ = (bytes, limits);
             Err(Error::UnsupportedFormat)
@@ -181,6 +191,13 @@ pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Re
             png_options.quality = options.quality;
             png::encode(image, &png_options)
         }
+        #[cfg(feature = "jpeg")]
+        Format::Jpeg => {
+            let mut jpeg_options =
+                jpeg::Options::with_quality(options.quality.unwrap_or(jpeg::DEFAULT_QUALITY));
+            jpeg_options.effort = options.effort;
+            jpeg::encode(image, &jpeg_options)
+        }
         _ => {
             let _ = (image, options);
             Err(Error::UnsupportedFormat)
@@ -188,13 +205,16 @@ pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Re
     }
 }
 
-/// Makes a file smaller without changing a single pixel, detecting its format.
-/// Returns the input unchanged when it cannot be made smaller.
+/// Makes a file smaller, detecting its format: without changing a single
+/// pixel, or in lossy mode with [`OptimizeOptions::quality`]. JPEG needs
+/// lossy mode for now. Returns the input unchanged when it cannot be made
+/// smaller.
 ///
 /// # Errors
 ///
 /// [`Error::UnknownFormat`], [`Error::UnsupportedFormat`] if this build cannot
-/// optimize the format, or any decoding or encoding error.
+/// optimize the format, [`Error::UnsupportedFeature`] for JPEG without a
+/// quality, or any decoding or encoding error.
 pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Result<Vec<u8>> {
     match detect_format(bytes).ok_or(Error::UnknownFormat)? {
         #[cfg(feature = "png")]
@@ -204,6 +224,17 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
             png_options.quality = options.quality;
             png::optimize(bytes, &png_options, limits)
         }
+        #[cfg(feature = "jpeg")]
+        Format::Jpeg => match options.quality {
+            Some(quality) => {
+                let mut jpeg_options = jpeg::Options::with_quality(quality);
+                jpeg_options.effort = options.effort;
+                jpeg::optimize(bytes, &jpeg_options, options.keep_metadata, limits)
+            }
+            None => Err(Error::UnsupportedFeature {
+                feature: "lossless JPEG optimization (use lossy mode with a quality)",
+            }),
+        },
         _ => {
             let _ = (options, limits);
             Err(Error::UnsupportedFormat)
@@ -212,32 +243,49 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
 }
 
 /// Converts an encoded image to another format, detecting the source format.
-/// Converting a format to itself optimizes it where supported.
+/// Converting a format to itself optimizes it where supported: PNG without
+/// changing a pixel, JPEG at the default quality.
 ///
 /// # Errors
 ///
 /// Any error from [`decode`] or [`encode`].
 pub fn convert(bytes: &[u8], to: Format, limits: &Limits) -> Result<Vec<u8>> {
     if detect_format(bytes) == Some(to) && can_optimize(to) {
-        return optimize(bytes, &OptimizeOptions::default(), limits);
+        let options =
+            OptimizeOptions { quality: default_quality(to), ..OptimizeOptions::default() };
+        return optimize(bytes, &options, limits);
     }
     encode(&decode(bytes, limits)?, to)
+}
+
+/// The quality optimizing `format` uses when none is given: JPEG cannot be
+/// optimized losslessly, so it is encoded again at its default quality.
+#[must_use]
+pub const fn default_quality(format: Format) -> Option<u8> {
+    match format {
+        #[cfg(feature = "jpeg")]
+        Format::Jpeg => Some(jpeg::DEFAULT_QUALITY),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         Error, Format, Limits, OptimizeOptions, can_decode, can_encode, can_optimize, convert,
-        decode, decode_as, encode, optimize,
+        decode, decode_as, detect_format, encode, optimize,
     };
 
     #[test]
     fn reports_capabilities() {
-        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png] {
+        for format in
+            [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png, Format::Jpeg]
+        {
             assert!(can_decode(format) && can_encode(format), "{format:?}");
         }
         assert!(can_optimize(Format::Png) && !can_optimize(Format::Bmp));
-        assert!(!can_decode(Format::Jpeg) && !can_encode(Format::Jpeg));
+        assert!(can_decode(Format::Jpeg) && can_encode(Format::Jpeg) && can_optimize(Format::Jpeg));
+        assert!(!can_decode(Format::WebP) && !can_encode(Format::WebP));
     }
 
     #[test]
@@ -260,12 +308,27 @@ mod tests {
     }
 
     #[test]
+    fn writes_reads_and_recompresses_jpeg() {
+        let image = decode(b"P6 2 1 255\n\x01\x02\x03\xfa\xfb\xfc", &Limits::default()).unwrap();
+        let jpeg = encode(&image, Format::Jpeg).unwrap();
+        assert_eq!(detect_format(&jpeg), Some(Format::Jpeg));
+        let back = decode(&jpeg, &Limits::default()).unwrap();
+        assert_eq!((back.width(), back.height()), (2, 1));
+        let lossless = OptimizeOptions::default();
+        assert!(matches!(
+            optimize(&jpeg, &lossless, &Limits::default()),
+            Err(Error::UnsupportedFeature { .. })
+        ));
+        assert!(convert(&jpeg, Format::Jpeg, &Limits::default()).unwrap().len() <= jpeg.len());
+    }
+
+    #[test]
     fn reports_unknown_and_unsupported() {
         assert_eq!(convert(b"hello", Format::Qoi, &Limits::default()), Err(Error::UnknownFormat));
-        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0];
-        assert_eq!(convert(&jpeg, Format::Qoi, &Limits::default()), Err(Error::UnsupportedFormat));
+        let webp = b"RIFF\0\0\0\0WEBPVP8 ";
+        assert_eq!(convert(webp, Format::Qoi, &Limits::default()), Err(Error::UnsupportedFormat));
         let image = decode(b"P5 1 1 255\n\0", &Limits::default()).unwrap();
-        assert_eq!(encode(&image, Format::Jpeg), Err(Error::UnsupportedFormat));
+        assert_eq!(encode(&image, Format::WebP), Err(Error::UnsupportedFormat));
         let bmp = encode(&image, Format::Bmp).unwrap();
         let options = OptimizeOptions::default();
         assert_eq!(optimize(&bmp, &options, &Limits::default()), Err(Error::UnsupportedFormat));

@@ -2,7 +2,7 @@
 
 Tiny, fast, private image compression and conversion. Runs in the browser, in Node and in your terminal. Your images never leave your device.
 
-> **Status: early development.** Optimizes PNG (lossless or lossy) and converts between PNG, BMP, QOI, Netpbm and TGA; JPEG and WebP are coming. The API will change before 1.0.
+> **Status: early development.** Optimizes PNG (lossless or lossy), compresses JPEG, and converts between PNG, JPEG, BMP, QOI, Netpbm and TGA; WebP is coming. The API will change before 1.0.
 
 ## Command line
 
@@ -33,12 +33,16 @@ const bytes = new Uint8Array(await file.arrayBuffer());
 await detectFormat(bytes); // "bmp", "png", ... or null
 const smaller = await optimize(bytes, { effort: "max" }); // PNG, same pixels
 const lossy = await optimize(bytes, { mode: "lossy", quality: 80 }); // up to 256 colors
+const photo = await optimize(jpegBytes, { quality: 75 }); // JPEG encoded again
+const jpeg = await convert(bytes, "jpeg", { quality: 85 }); // any readable format to JPEG
 const qoi = await convert(bytes, "qoi"); // Uint8Array
 const tga = await convert(tgaBytes, "bmp", { from: "tga" }); // TGA has no signature
 (await formats()).filter((f) => f.encode); // what this version can write
 ```
 
 `mode` is `"lossless"` (the default) or `"lossy"`; `quality` (0 to 100, default 80) implies lossy. Lossy mode reduces a PNG to at most 256 colors with adaptive dithering when the result stays at that quality, and keeps it lossless otherwise. 80 is about where photographs stop showing a difference; 100 keeps them lossless.
+
+JPEG is always lossy: `quality` is the usual JPEG quality (80 when not given). Optimizing a JPEG needs a quality (lossless JPEG optimization is not available yet); it keeps the color profile, turns the image upright, removes Exif unless `keepMetadata`, and returns the input when the result would not be smaller. Each codec is its own WebAssembly module, loaded the first time it is needed.
 
 Works in browsers, bundlers (Vite, webpack, Rollup), Node 20+, Deno and Bun. It runs on WebAssembly and makes no network requests.
 

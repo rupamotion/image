@@ -25,17 +25,18 @@
 
 ## Crates
 
-| Directory                    | Crate                      | Role                                                                                               |
-| ---------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `crates/core`                | `rupamotion-image-core`    | Image model, pixel formats, format detection, limits, errors, codec traits. No dependencies.       |
-| `crates/image`               | `rupamotion-image`         | The crate users depend on. Re-exports core; each codec is a Cargo feature.                         |
-| `crates/png`                 | `rupamotion-image-png`     | PNG encoder and lossless optimizer, with its own DEFLATE encoder. Decodes through the `png` crate. |
-| `crates/jpeg`, `webp`, `gif` | `rupamotion-image-*`       | One codec each, to come. Encoders and optimizers written in-house.                                 |
-| `crates/basic`               | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                              |
-| `crates/quant`               | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
-| `crates/metrics`             | `rupamotion-image-metrics` | Perceptual metrics used to define and test "visually lossless".                                    |
-| `crates/cli`                 | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
-| `crates/wasm`                | not published              | wasm-bindgen layer, built once per codec group into the modules of `@rupamotion/image`.            |
+| Directory            | Crate                      | Role                                                                                               |
+| -------------------- | -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `crates/core`        | `rupamotion-image-core`    | Image model, pixel formats, format detection, limits, errors, codec traits. No dependencies.       |
+| `crates/image`       | `rupamotion-image`         | The crate users depend on. Re-exports core; each codec is a Cargo feature.                         |
+| `crates/png`         | `rupamotion-image-png`     | PNG encoder and lossless optimizer, with its own DEFLATE encoder. Decodes through the `png` crate. |
+| `crates/jpeg`        | `rupamotion-image-jpeg`    | JPEG encoder, baseline and progressive. Decodes through the `zune-jpeg` crate.                     |
+| `crates/webp`, `gif` | `rupamotion-image-*`       | One codec each, to come. Encoders and optimizers written in-house.                                 |
+| `crates/basic`       | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                              |
+| `crates/quant`       | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
+| `crates/metrics`     | `rupamotion-image-metrics` | Perceptual metrics used to define and test "visually lossless".                                    |
+| `crates/cli`         | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
+| `crates/wasm`        | not published              | wasm-bindgen layer, built once per codec group into the modules of `@rupamotion/image`.            |
 
 ## Processing pipeline
 
@@ -60,12 +61,23 @@ The facade crate's `decode_as` and `encode` dispatch on `Format` to the codec cr
 
 The DEFLATE encoder (`crates/png/src/deflate.rs`) finds matches with hash chains (fast levels) or a binary tree (optimal levels), then runs a shortest-path search over every literal and match length under a bit-cost model, refined over several passes from the previous pass's statistics until a pass no longer helps. Each chunk is parsed from two starting models (on two cores where one is idle), the fixed code and literal costs from the chunk's raw byte counts, because the iteration settles on different parses: the literal-heavy one often wins once blocks get their own codes (photographs, dithered palettes), and the cheaper of the two after block splitting is kept. A 2^18-entry table finds the nearest 3-byte match, which photographs use far more than 2^15 entries could serve. The relaxation over match lengths, the hottest loop, uses unconditional minimum and masked stores so that it compiles to SIMD. Optimal levels parse 128 KiB chunks on all cores (`crates/png/src/parallel.rs` runs work on a shared thread budget, so nested parallel work never oversubscribes the cores and picks up cores other work frees); each chunk's match finder is first primed with the 32 KiB before it, so the result equals a sequential parse and does not depend on the number of threads. The tokens are split into blocks top-down wherever a new Huffman code pays for its header, and neighboring blocks are merged when one code serves both better. Splitting prices many candidate blocks, so a block's size comes from its symbol counts alone, without building its codes, and each range is priced once; match-finder tables are reused rather than allocated per chunk or sample. Each block is written stored, fixed or dynamic, whichever is smallest, with optimal length-limited Huffman codes from package-merge. Package-merge needs no tree: the leaves chosen at each level are always the lightest, so a leaf's length is the number of levels that choose it; where a plain Huffman code (built in linear time from the sorted weights, leaves first on ties as in package-merge) keeps every length within the limit, it is used directly: a test checks that it gives package-merge's lengths on thousands of frequency sets.
 
+## JPEG encoding
+
+`crates/jpeg` writes JPEG with in-house code from the color transform to the bit stream:
+
+1. **Prepare**: transparent pixels are blended over white (JPEG has no alpha), deeper samples rounded to 8 bits. Images whose pixels are all gray get one component; others become YCbCr (JFIF, BT.601 full range) with Cb and Cr averaged over 2×2 pixels (4:2:0, centered as JFIF places chroma). Planes are padded to whole MCUs by repeating the last row and column.
+2. **Transform and quantize**: a separable 8×8 DCT in `f32`, scaled as T.81 defines it, then division by the quantization tables of T.81 Annex K, scaled by quality as the IJG library does, so quality numbers mean what they mean in most tools.
+3. **Code**: Huffman tables are built for each image from its symbol counts with package-merge (at most 16 bits, never an all-ones code: a pseudo-symbol of the lowest weight takes it). Statistics follow the same scan order as the coding, since DC values are coded as differences. At default effort and above, two progressive scan scripts are coded as well (`crates/jpeg/src/progressive.rs`: the IJG default with successive approximation, and spectral selection alone), each scan with tables of its own, and the smallest of the three files is kept; progressive scripts decode to exactly the baseline file's pixels (tested).
+4. **Metadata**: recompressing a JPEG keeps its ICC profile (reassembled from `APP2` chunks) and turns the pixels upright by the Exif orientation; Exif (with the orientation reset), XMP and comments are kept only with `keep_metadata`. If the new file is not smaller, the input is returned.
+
+Decoding goes through `zune-jpeg`, which is actively fuzzed; `jpeg-decoder` would give a WebAssembly module half the size, but panics on some malformed files (a baseline frame of two components), and a panic aborts the process. JFIF places subsampled chroma between the samples it covers; ffmpeg places it as MPEG video does, half a chroma sample to the left, so ffmpeg's and libjpeg's decodes of the same 4:2:0 file differ slightly (the fixtures and interop tests allow for that).
+
 ## Testing
 
 - **Unit tests** in every codec cover each variant, malformed headers, truncation at every byte, and "decompression bomb" headers that must fail before allocating.
-- **Fixtures** (`tests/fixtures`) are written by ffmpeg, plus hand-made PNG edge cases; our decoder must produce the pixels ffmpeg decodes from the same file.
-- **Interop** (`crates/image/tests/interop.rs`): ffmpeg must decode our encoders' output to exactly our pixels.
-- **Mutation test** (`crates/image/tests/robustness.rs`): corrupted fixtures must never panic any decoder, and any image a decoder accepts must round trip through every encoder.
+- **Fixtures** (`tests/fixtures`) are written by ffmpeg, plus hand-made PNG edge cases; our decoder must produce the pixels ffmpeg decodes from the same file (JPEG within a small tolerance, see above).
+- **Interop** (`crates/image/tests/interop.rs`): ffmpeg must decode our encoders' output to exactly our pixels, or, for JPEG, to pixels close to our decoder's.
+- **Mutation test** (`crates/image/tests/robustness.rs`): corrupted fixtures must never panic any decoder, and any image a decoder accepts must round trip through every lossless encoder and encode as JPEG at the same size.
 - **Self-checks**: every PNG the encoder writes is decoded again and compared with its input before it is returned.
 - **cargo-fuzz** (`fuzz/`): the same properties, explored nightly by libFuzzer, plus DEFLATE round trips through an independent decoder.
 - **Benchmarks** (`benches/`): size and speed against reference tools, with every output checked for pixel changes.
@@ -75,7 +87,7 @@ The DEFLATE encoder (`crates/png/src/deflate.rs`) finds matches with hash chains
 - **Errors, never panics.** Malformed input is an `Error`. Clippy denies `unwrap`, indexing and unchecked arithmetic in library code.
 - **No `unsafe`** anywhere in the workspace.
 - **No I/O in the core.** Crates take and return bytes. Files are the CLI's job, and networking is banned (`deny.toml`).
-- **Features cut size.** Each codec is optional, so a WASM build that only needs PNG carries only PNG. The npm package ships one module per codec group (`WASM_MODULES` in `xtask`: `basic` for BMP, QOI, Netpbm and TGA, `png` for PNG) and loads each the first time a format needs it, so a page that only handles PNG never downloads the rest. Every module has the same exports; converting between formats of two modules passes raw pixels from one (`decodeRaw`) to the other (`encodeRaw`). The list of formats and what each supports is generated at build time (`wasm/formats.js`), so it needs no module, and detection runs in the module the first bytes point to.
+- **Features cut size.** Each codec is optional, so a WASM build that only needs PNG carries only PNG. The npm package ships one module per codec group (`WASM_MODULES` in `xtask`: `basic` for BMP, QOI, Netpbm and TGA, `png` for PNG, `jpeg` for JPEG) and loads each the first time a format needs it, so a page that only handles PNG never downloads the rest. Every module has the same exports; converting between formats of two modules passes raw pixels from one (`decodeRaw`) to the other (`encodeRaw`). The list of formats and what each supports is generated at build time (`wasm/formats.js`), so it needs no module, and detection runs in the module the first bytes point to.
 - **One version for everything.** Crates and npm packages are released together (`cargo xtask version`).
 
 ## Distribution

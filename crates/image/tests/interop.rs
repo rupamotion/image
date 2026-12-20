@@ -134,3 +134,69 @@ fn ffmpeg_reads_our_files_exactly() {
     let _ = fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "ffmpeg decodes these differently: {failures:?}");
 }
+
+/// Smooth gradients, as in photographs: the content JPEG is made for.
+fn smooth(format: PixelFormat, width: u32, height: u32) -> Image {
+    let channels = usize::from(format.bytes_per_pixel());
+    let data = (0..(width * height) as usize * channels)
+        .map(|i| {
+            let (pixel, channel) = (i / channels, i % channels);
+            let (x, y) = (pixel % width as usize, pixel / width as usize);
+            let (w, h) = (width as usize, height as usize);
+            match channel {
+                0 => (x * 200 / w + 20) as u8,
+                1 => (y * 180 / h + 30) as u8,
+                2 => ((x + y) * 120 / (w + h) + 60) as u8,
+                _ => 255,
+            }
+        })
+        .collect();
+    Image::from_raw(width, height, format, data, &Limits::default()).unwrap()
+}
+
+/// Peak signal-to-noise ratio of two RGBA buffers, alpha ignored.
+#[allow(clippy::cast_precision_loss)]
+fn psnr(a: &[u8], b: &[u8]) -> f64 {
+    let squares: f64 = a
+        .iter()
+        .zip(b)
+        .enumerate()
+        .filter(|(i, _)| i % 4 != 3)
+        .map(|(_, (&x, &y))| (f64::from(x) - f64::from(y)).powi(2))
+        .sum();
+    let mse = squares / (a.len() * 3 / 4).max(1) as f64;
+    10.0 * (255.0 * 255.0 / mse.max(1e-9)).log10()
+}
+
+#[test]
+#[ignore = "needs ffmpeg"]
+fn ffmpeg_reads_our_jpegs() {
+    let dir = std::env::temp_dir().join(format!("rupa-image-jpeg-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut failures = Vec::new();
+    // Odd sizes, with enough rows that the gradients stay smooth.
+    for (pixel_format, width, height) in [
+        (PixelFormat::Rgb8, 301, 37),
+        (PixelFormat::Rgba8, 23, 19),
+        (PixelFormat::Gray8, 33, 17),
+        (PixelFormat::Rgb8, 64, 48),
+    ] {
+        let source = smooth(pixel_format, width, height);
+        let jpeg = encode(&source, Format::Jpeg).unwrap();
+        let path = dir.join(format!("{pixel_format:?}-{width}x{height}.jpg"));
+        fs::write(&path, &jpeg).unwrap();
+        let ours = decode(&jpeg, &Limits::default())
+            .unwrap()
+            .to_pixel_format(PixelFormat::Rgba8, &Limits::default())
+            .unwrap();
+        let theirs = ffmpeg_rgba(&path, false);
+        // ffmpeg places subsampled chroma half a chroma pixel off from JFIF,
+        // so decodes of color images differ a little; gray ones should not.
+        let floor = if pixel_format == PixelFormat::Gray8 { 50.0 } else { 35.0 };
+        if theirs.len() != ours.data().len() || psnr(&theirs, ours.data()) < floor {
+            failures.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "ffmpeg decodes these differently: {failures:?}");
+}

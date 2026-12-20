@@ -60,6 +60,34 @@ What is left:
 - **Speed**: size has priority, and speed work keeps every output byte-identical. Default takes about 2.3× (photos) to 4.5× (dithered palettes) as long as `oxipng -o 2` and is faster than `oxipng -o max` on photos, screenshots and graphics; `max` on dithered palettes takes about 3.5× as long as `oxipng -o max`, ranking every palette order with every filter strategy by a light near-optimal parse of the whole stream. Most of the remaining time on screenshots is the final near-optimal parse.
 - **Size**: a few photos and dithered palettes where oxipng's choices are still up to 0.6 % better.
 
+## JPEG encoding: `jpeg.py`
+
+Compares `rupa-image convert --to jpeg` with libjpeg-turbo (through Pillow, `optimize` and `progressive` on, 4:2:0) and mozjpeg (through sharp, `mozjpeg: true`) on the 24 Kodak photographs of the real corpus:
+
+```sh
+pip install pillow                  # libjpeg-turbo
+npm install sharp --prefix /tmp/x   # mozjpeg, optional
+SHARP=/tmp/x/node_modules/sharp benches/jpeg.py
+```
+
+Every file is decoded with libjpeg-turbo, which places chroma as JFIF does, and compared with the original by SSIM (ffmpeg, all planes, mean over the photographs). libjpeg-turbo uses the same quantization tables as rupa (T.81 Annex K, IJG scaling), so their rows compare at the same quality; mozjpeg uses other tables, so compare it at equal SSIM.
+
+### Results, 2026-12-20
+
+Pillow 13.0 (libjpeg-turbo), sharp 0.35.6 (mozjpeg). Total bytes for the 24 photographs (15 394 305 bytes of PNG), and mean SSIM.
+
+| Quality | rupa default        | libjpeg-turbo       | mozjpeg             |
+| ------: | ------------------- | ------------------- | ------------------- |
+|      50 | 1 010 228 · 0.90552 | 1 020 207 · 0.90544 | 771 475 · 0.88506   |
+|      60 | 1 166 452 · 0.91698 | 1 174 845 · 0.91689 | 909 442 · 0.90080   |
+|      70 | 1 400 079 · 0.93039 | 1 406 820 · 0.93025 | 1 112 657 · 0.91830 |
+|      80 | 1 766 072 · 0.94568 | 1 774 627 · 0.94548 | 1 485 461 · 0.93846 |
+|      90 | 2 586 868 · 0.96567 | 2 603 444 · 0.96537 | 2 258 634 · 0.96144 |
+
+At every quality rupa is about 0.5–1 % smaller than libjpeg-turbo and slightly closer to the original. Interpolated at rupa's SSIM, mozjpeg is about 4.5 % smaller at quality 50, 6 % at 60 and 2–3 % at 80. Progressive scans save 1.3 % (quality 60) to 4.6 % (quality 90) over rupa's own baseline files (`-e fast`).
+
+What is left: trellis quantization (choosing each coefficient for size as well as error, as mozjpeg does), quantization tables tuned with a perceptual metric, more scan scripts, and lossless optimization of existing JPEGs (new Huffman tables and progressive scans without decoding to pixels).
+
 ## Planned
 
 | Measure                                | Compared with                                         |

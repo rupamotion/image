@@ -321,3 +321,29 @@ fn lossy_mode_uses_a_palette_and_validates_quality() {
         assert!(!output.status.success(), "{bad:?}");
     }
 }
+
+#[test]
+fn writes_recompresses_and_reads_jpeg() {
+    let dir = TempDir::new("jpeg");
+    std::fs::write(dir.path("grain.ppm"), grainy_ppm()).unwrap();
+    let output =
+        rupa_image(&["convert", &dir.path("grain.ppm"), "-o", &dir.path("photo.jpg"), "-q", "95"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let jpeg = std::fs::read(dir.path("photo.jpg")).unwrap();
+    assert!(jpeg.starts_with(&[0xFF, 0xD8, 0xFF]));
+
+    // Recompressing needs lossy mode, asked for explicitly.
+    let output = rupa_image(&["optimize", &dir.path("photo.jpg"), "-d", &dir.path("out")]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--lossy or --quality"));
+    let output =
+        rupa_image(&["optimize", &dir.path("photo.jpg"), "-d", &dir.path("out"), "-q", "60"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("64x64"), "size in the report");
+    let smaller = std::fs::read(dir.path("out/photo.jpg")).unwrap();
+    assert!(smaller.len() < jpeg.len(), "{} < {}", smaller.len(), jpeg.len());
+
+    let output = rupa_image(&["convert", &dir.path("out/photo.jpg"), "--to", "png"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(std::fs::read(dir.path("out/photo.png")).unwrap().starts_with(b"\x89PNG"));
+}

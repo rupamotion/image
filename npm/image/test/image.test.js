@@ -32,11 +32,12 @@ test("converts between formats and back", async () => {
 });
 
 test("rejects unsupported and damaged input with an Error", async () => {
-  await assert.rejects(convert(IMAGE, "jpeg"), /writing JPEG is not supported/);
+  await assert.rejects(convert(IMAGE, "webp"), /writing WebP is not supported/);
   await assert.rejects(
-    convert(new Uint8Array([0xff, 0xd8, 0xff]), "qoi"),
-    /reading JPEG is not supported/,
+    convert(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]), "qoi"),
+    /reading WebP is not supported/,
   );
+  await assert.rejects(convert(new Uint8Array([0xff, 0xd8, 0xff]), "qoi"), Error);
   await assert.rejects(convert(new Uint8Array([1, 2, 3]), "qoi"), /unknown image format/);
   await assert.rejects(convert(PPM, "qoi"), Error);
   await assert.rejects(convert(IMAGE, "nope"), /unknown format/);
@@ -79,7 +80,10 @@ test("lossy mode makes many-color PNGs smaller and validates options", async () 
   await assert.rejects(optimize(lossless, { mode: "lossless", quality: 50 }), TypeError);
   await assert.rejects(optimize(lossless, { mode: "fuzzy" }), TypeError);
   await assert.rejects(optimize(lossless, { quality: 101 }), RangeError);
-  await assert.rejects(convert(ppm, "qoi", { mode: "lossy" }), /lossy mode applies to PNG/);
+  await assert.rejects(
+    convert(ppm, "qoi", { mode: "lossy" }),
+    /lossy mode applies to PNG and JPEG/,
+  );
 });
 
 test("lists formats with capabilities", async () => {
@@ -95,7 +99,8 @@ test("lists formats with capabilities", async () => {
     optimize: false,
   });
   assert.equal(list.find((f) => f.id === "png").optimize, true);
-  assert.equal(list.find((f) => f.id === "jpeg").encode, false);
+  assert.equal(list.find((f) => f.id === "jpeg").encode, true);
+  assert.equal(list.find((f) => f.id === "webp").encode, false);
   list.length = 0; // callers get a copy
   assert.ok((await formats()).length > 0);
 });
@@ -135,4 +140,16 @@ test("converts between formats of different modules", async () => {
   const bmp = await convert(png, "bmp");
   assert.equal(await detectFormat(bmp), "bmp");
   assert.deepEqual(await convert(bmp, "png"), await convert(IMAGE, "png"));
+});
+
+test("writes, recompresses and reads JPEG", async () => {
+  const jpeg = await convert(IMAGE, "jpeg", { quality: 90 });
+  assert.equal(await detectFormat(jpeg), "jpeg");
+  const pnm = await convert(jpeg, "pnm");
+  assert.equal(pnm.length, IMAGE.length, "same size of image");
+  // Lossless optimization of JPEG is not available; lossy mode is.
+  await assert.rejects(optimize(jpeg), /lossless JPEG optimization/);
+  const again = await optimize(jpeg, { quality: 50 });
+  assert.ok(again.length <= jpeg.length);
+  assert.ok((await convert(jpeg, "jpeg")).length <= jpeg.length);
 });

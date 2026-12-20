@@ -3,7 +3,7 @@
 //! 1. No decoder panics, whatever the input.
 //! 2. Any image a decoder accepts survives every encoder: encode, decode again,
 //!    and get the same pixels back (after bit-depth reduction where the format
-//!    requires it).
+//!    requires it). Lossy encoders (JPEG) must give an image of the same size.
 //!
 //! This is a small, deterministic fuzzer that runs on every platform in CI. The
 //! cargo-fuzz targets in `fuzz/` explore much further. Set `RUPA_MUTATIONS` to
@@ -25,6 +25,8 @@ use std::path::Path;
 use rupamotion_image::{Effort, EncodeOptions, Format, Image, Limits, decode_as, encode_with};
 
 const FORMATS: [Format; 5] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png];
+/// Decoded like the others; encoded only for its size, as it is lossy.
+const LOSSY: [Format; 1] = [Format::Jpeg];
 
 /// Small limits keep corrupted headers from allocating much.
 fn limits() -> Limits {
@@ -105,6 +107,17 @@ fn assert_round_trips(image: &Image, origin: &str) {
         let expected = image.to_pixel_format(decoded.pixel_format(), &Limits::UNLIMITED).unwrap();
         assert_eq!(decoded, expected, "{origin}: {format:?} round trip changed pixels");
     }
+    for format in LOSSY {
+        let encoded = encode_with(image, format, &EncodeOptions::default())
+            .unwrap_or_else(|e| panic!("{origin}: encoding to {format:?} failed: {e}"));
+        let decoded = decode_as(&encoded, format, &Limits::UNLIMITED)
+            .unwrap_or_else(|e| panic!("{origin}: decoding our own {format:?} failed: {e}"));
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (image.width(), image.height()),
+            "{origin}"
+        );
+    }
 }
 
 fn seeds() -> Vec<(String, Vec<u8>)> {
@@ -147,7 +160,7 @@ fn corrupted_files_never_panic_and_accepted_images_round_trip() {
 
         for round in 0..mutations {
             let data = mutate(&mut rng, &seed);
-            for format in FORMATS {
+            for format in FORMATS.into_iter().chain(LOSSY) {
                 if let Ok(image) = decode_as(&data, format, &limits) {
                     accepted += 1;
                     assert_round_trips(&image, &format!("{name} mutation {round} as {format:?}"));

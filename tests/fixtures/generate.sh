@@ -80,5 +80,13 @@ for file in png-interlaced-rgb.png png-gray4.png png-gray2-interlaced.png png-tr
 done
 ff -i png-trns-gray16.png -f rawvideo -pix_fmt rgba64le png-trns-gray16.png.rgba64
 
+# JPEG: smooth 35x21 gradients (odd, several MCUs) in each chroma layout ffmpeg
+# writes (it writes no gray JPEG). Decoders may differ slightly in the inverse
+# DCT and chroma upsampling; the test allows for it.
+ff -f lavfi -i "gradients=s=35x21:d=1:c0=0x1d4ed8:c1=0xf97316:c2=0x22c55e:seed=3,format=rgba" -frames:v 1 -f rawvideo source-35x21.rgba
+fixture jpeg-420.jpg yuvj420p source-35x21.rgba -q:v 2
+fixture jpeg-422.jpg yuvj422p source-35x21.rgba -q:v 2
+fixture jpeg-444.jpg yuvj444p source-35x21.rgba -q:v 2
+
 rm source-*.rgba
 echo "fixtures regenerated"

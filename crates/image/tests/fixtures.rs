@@ -40,6 +40,11 @@ fn tolerance(name: &str) -> u8 {
         // ffmpeg widens 4-bit channels by shifting (0xF -> 0xF0); we replicate
         // bits (0xF -> 0xFF) like stb_image and browsers. Only the low nibble differs.
         "bmp-rgb444.bmp" => 15,
+        // Inverse DCTs may round differently.
+        "jpeg-444.jpg" => 2,
+        // ffmpeg places subsampled chroma as MPEG video does, half a chroma
+        // pixel left of where JFIF puts it (and libjpeg and browsers read it).
+        "jpeg-420.jpg" | "jpeg-422.jpg" => 12,
         _ => 0,
     }
 }

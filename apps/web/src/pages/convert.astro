@@ -4,11 +4,11 @@ import Base from "../layouts/Base.astro";
 ---
 
 <Base
-  title="Convert PNG, BMP, QOI, Netpbm and TGA images"
-  description="Convert images between PNG, BMP, QOI, Netpbm (PBM, PGM, PPM, PAM) and TGA in your browser, with every pixel kept. Free, private and open source."
+  title="Convert PNG, JPEG, BMP, QOI, Netpbm and TGA images"
+  description="Convert images between PNG, JPEG, BMP, QOI, Netpbm (PBM, PGM, PPM, PAM) and TGA in your browser. Free, private and open source."
 >
   <h1>Convert images</h1>
-  <p class="lede">Between PNG, BMP, QOI, Netpbm and TGA, with every pixel kept.</p>
+  <p class="lede">Between PNG, JPEG, BMP, QOI, Netpbm and TGA, in your browser.</p>
 
   <Tool client:load initialTarget="bmp" />
 
@@ -17,6 +17,9 @@ import Base from "../layouts/Base.astro";
     <ul>
       <li>
         <strong>PNG</strong>: written as small as it gets, losslessly or with lossy mode.
+      </li>
+      <li>
+        <strong>JPEG</strong>: photos at the quality you choose; transparency becomes white.
       </li>
       <li>
         <strong>BMP</strong>: palettes, 16/24/32-bit, bit fields and RLE when reading.
@@ -32,8 +35,8 @@ import Base from "../layouts/Base.astro";
       </li>
     </ul>
     <p>
-      Each encoder picks the smallest layout that keeps every pixel, such as a palette or gray when
-      the image allows it.
+      The lossless encoders pick the smallest layout that keeps every pixel, such as a palette or
+      gray when the image allows it.
     </p>
   </div>
 </Base>

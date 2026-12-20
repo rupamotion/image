@@ -78,3 +78,17 @@ path = "fuzz_targets/optimize_png.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decode_jpeg"
+path = "fuzz_targets/decode_jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "optimize_jpeg"
+path = "fuzz_targets/optimize_jpeg.rs"
+test = false
+doc = false
+bench = false

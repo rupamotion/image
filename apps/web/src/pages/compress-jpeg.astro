@@ -1,0 +1,37 @@
+---
+import Tool from "../components/Tool.svelte";
+import Base from "../layouts/Base.astro";
+---
+
+<Base
+  title="Compress JPEG online, privately"
+  description="Make JPEG photos smaller in your browser, with a quality slider and a side-by-side preview. Your photos never leave your device. Free and open source."
+>
+  <h1>Compress JPEG</h1>
+  <p class="lede">Smaller JPEG photos with a quality you choose, right in your browser.</p>
+
+  <Tool client:load initialTarget="jpeg" />
+
+  <div class="prose">
+    <h2>How it works</h2>
+    <p>
+      The photo is decoded and encoded again with Huffman tables made for it, color stored at half
+      resolution where the eye barely notices, and the quality you set. If that would not make the
+      file smaller, you get the original back. The color profile is kept; camera data such as
+      location is removed, and a photo shot on its side is turned upright first.
+    </p>
+    <h2>Quality</h2>
+    <p>
+      80 suits most photos. Lower values give smaller files with blockier detail; open the preview
+      to compare with the original, zoomed in as far as you like.
+    </p>
+    <h2>Questions</h2>
+    <details>
+      <summary>Can I turn a PNG or a screenshot into a JPEG?</summary>
+      <p>
+        Yes: drop it here. Transparent areas become white, since JPEG has no transparency. For
+        screenshots and graphics, <a href="/compress-png/">PNG</a> often stays smaller and sharper.
+      </p>
+    </details>
+  </div>
+</Base>

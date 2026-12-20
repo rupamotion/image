@@ -11,6 +11,10 @@ const api = createApi({
     await import("./wasm/png.js"),
     await readFile(new URL("./wasm/png_bg.wasm", import.meta.url)),
   ],
+  jpeg: async () => [
+    await import("./wasm/jpeg.js"),
+    await readFile(new URL("./wasm/jpeg_bg.wasm", import.meta.url)),
+  ],
 });
 
 export const convert = api.convert;

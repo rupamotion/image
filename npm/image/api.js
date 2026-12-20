@@ -45,6 +45,9 @@ const SIGNATURES = [
   ["jpeg", [0xff, 0xd8, 0xff]],
 ];
 
+/** Formats with a lossy mode: PNG (a palette) and JPEG (always lossy). */
+const LOSSY_TARGETS = new Set(["png", "jpeg"]);
+
 /** Module that detection loads when the first bytes suggest no other. */
 const FALLBACK_MODULE = "basic";
 
@@ -99,8 +102,8 @@ export function createApi(modules) {
       const input = toBytes(bytes);
       const quality = lossyQuality(options);
       const target = parseFormat(to);
-      if (quality !== undefined && target.id !== "png") {
-        throw new Error("lossy mode applies to PNG output");
+      if (quality !== undefined && !LOSSY_TARGETS.has(target.id)) {
+        throw new Error("lossy mode applies to PNG and JPEG output");
       }
       const source = options.from ? parseFormat(options.from) : byId(await detect(input));
       if (!source) throw new Error("unknown image format");
@@ -119,7 +122,9 @@ export function createApi(modules) {
       const quality = lossyQuality(options);
       const format = byId(await detect(input));
       if (!format?.optimize) {
-        throw new Error(`optimizing ${format?.name ?? "this format"} is not supported yet; PNG is`);
+        throw new Error(
+          `optimizing ${format?.name ?? "this format"} is not supported yet; PNG and JPEG are`,
+        );
       }
       const module = await load(MODULES[format.id]);
       return module.optimize(

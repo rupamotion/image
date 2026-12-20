@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use rupamotion_image::{
     Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, can_decode, can_optimize,
-    decode_as, detect_format, encode_with, optimize,
+    decode_as, default_quality, detect_format, encode_with, optimize,
 };
 
 use crate::output::{format_change, format_size, json_string};
@@ -134,8 +134,11 @@ fn default_output(input: &Path, job: &Job) -> PathBuf {
     }
 }
 
-/// Width and height from a PNG header, for reports on optimized files.
-fn png_size(bytes: &[u8]) -> (u32, u32) {
+/// Width and height from a PNG or JPEG header, for reports on optimized files.
+fn encoded_size(bytes: &[u8]) -> (u32, u32) {
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        return jpeg_size(bytes).unwrap_or((0, 0));
+    }
     let field = |at: usize| {
         bytes
             .get(at..at.saturating_add(4))
@@ -143,6 +146,27 @@ fn png_size(bytes: &[u8]) -> (u32, u32) {
             .map_or(0, u32::from_be_bytes)
     };
     (field(16), field(20))
+}
+
+/// Width and height from a JPEG's start-of-frame segment.
+fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut at = 2_usize;
+    loop {
+        let marker = bytes.get(at.checked_add(1)?).copied()?;
+        let length = usize::from(u16::from_be_bytes(
+            bytes.get(at.checked_add(2)?..at.checked_add(4)?)?.try_into().ok()?,
+        ));
+        // SOF0 to SOF15, except DHT (C4), JPG (C8) and DAC (CC).
+        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            let field = |offset: usize| -> Option<u32> {
+                let start = at.checked_add(offset)?;
+                let pair: [u8; 2] = bytes.get(start..start.checked_add(2)?)?.try_into().ok()?;
+                Some(u32::from(u16::from_be_bytes(pair)))
+            };
+            return Some((field(7)?, field(5)?));
+        }
+        at = at.checked_add(2)?.checked_add(length)?;
+    }
 }
 
 fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> {
@@ -162,12 +186,22 @@ fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> 
         let mut options = OptimizeOptions::default();
         options.effort = job.effort;
         options.keep_metadata = job.keep_metadata;
-        options.quality = job.quality;
+        // Converting JPEG to JPEG encodes it again, at the default quality if
+        // none is given; optimizing it needs lossy mode, asked for explicitly.
+        options.quality = match job.action {
+            Action::Convert(_) => job.quality.or(default_quality(from)),
+            Action::Optimize => job.quality,
+        };
+        if options.quality.is_none() && from == Format::Jpeg {
+            return Err(String::from(
+                "optimizing JPEG without changing pixels is not supported yet; use --lossy or --quality",
+            ));
+        }
         let encoded = optimize(&bytes, &options, &limits).map_err(|e| e.to_string())?;
-        let (width, height) = png_size(&encoded);
+        let (width, height) = encoded_size(&encoded);
         (encoded, width, height)
     } else if job.action == Action::Optimize {
-        return Err(format!("optimizing {} is not supported yet; PNG is", from.name()));
+        return Err(format!("optimizing {} is not supported yet; PNG and JPEG are", from.name()));
     } else {
         if !can_decode(from) {
             return Err(format!("reading {} is not supported yet", from.name()));

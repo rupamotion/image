@@ -24,7 +24,8 @@ Usage:
 
 Commands:
   optimize <file>... --in-place     Make PNG files smaller without changing a pixel
-  optimize <file>... --lossy -d <dir>  ...or much smaller, with up to 256 colors
+  optimize <file>... --lossy -d <dir>  ...or much smaller: PNG with up to 256 colors,
+                                    JPEG encoded again at a quality
   optimize <file>... -d <dir>       ...writing the results to another directory
   convert <file>... --to <format>   Convert files, writing <name>.<ext> next to each
   convert <file> -o <output>        Convert one file; the format follows the extension
@@ -35,15 +36,17 @@ Options for optimize and convert:
   -o, --output <file>    Output file (single input only)
   -d, --out-dir <dir>    Directory for outputs (created if missing)
   -e, --effort <level>   fast, default or max: how hard to search for a small file
-      --lossy            Lossy PNG: up to 256 colors with dithering, at quality 80
-  -q, --quality <0-100>  Lossy PNG at this quality (implies --lossy); files that
-                         cannot reach it stay lossless
+      --lossy            Lossy mode at quality 80: PNG with up to 256 colors and
+                         dithering, JPEG encoded again
+  -q, --quality <0-100>  Lossy mode at this quality (implies --lossy). PNGs that
+                         cannot reach it stay lossless; for JPEG output it is
+                         the usual JPEG quality (80 when not given)
       --force            Overwrite existing output files
 Optimize only:
       --in-place         Replace each input with its optimized version
       --keep-metadata    Keep text, time and Exif chunks (color profiles are always kept)
 Convert only:
-  -t, --to <format>      Output format, such as png, qoi, bmp, pnm or tga
+  -t, --to <format>      Output format, such as png, jpeg, qoi, bmp, pnm or tga
   -f, --from <format>    Input format, when it cannot be detected (TGA)
 
 Options:
@@ -225,8 +228,8 @@ fn job(
         if !can_encode(to) {
             return Err(format!("writing {} is not supported yet", to.name()).into());
         }
-        if (flags.lossy || flags.quality.is_some()) && to != Format::Png {
-            return Err("--lossy and --quality apply to PNG output".into());
+        if (flags.lossy || flags.quality.is_some()) && !matches!(to, Format::Png | Format::Jpeg) {
+            return Err("--lossy and --quality apply to PNG and JPEG output".into());
         }
         Action::Convert(to)
     };
@@ -447,7 +450,7 @@ mod tests {
         assert!(parse(args(&["info", "a.png", "--to", "qoi"])).is_err());
         assert!(parse(args(&["convert", "a.bmp"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "--to", "nope"])).is_err());
-        assert!(parse(args(&["convert", "a.bmp", "--to", "jpeg"])).is_err());
+        assert!(parse(args(&["convert", "a.bmp", "--to", "webp"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "b.bmp", "-o", "c.qoi"])).is_err());
         assert!(parse(args(&["convert", "a.bmp", "-o", "c.unknown"])).is_err());
         assert!(parse(args(&["optimize", "a.png"])).is_err(), "needs a destination");

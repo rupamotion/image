@@ -1,6 +1,6 @@
 [package]
 name = "rupamotion-image-jpeg"
-description = "JPEG encoder and lossless re-optimizer for Rupamotion Image."
+description = "JPEG encoder (baseline and progressive) for Rupamotion Image, with decoding through zune-jpeg."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 keywords = ["image", "compression", "codec"]
 categories = ["multimedia::images"]
+
+[dependencies]
+rupamotion-image-core.workspace = true
+zune-jpeg.workspace = true
 
 [lints]
 workspace = true

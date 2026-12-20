@@ -3,14 +3,15 @@
 //! Do not use this crate directly. The `@rupamotion/image` npm package wraps it
 //! with a typed, promise-based API (`npm/image/`).
 //!
-//! The crate is built once per codec group (Cargo features `basic`, `png`),
+//! The crate is built once per codec group (Cargo features `basic`, `png`, `jpeg`),
 //! so a page loads only the codecs it uses. Every module has the same exports.
 //! Converting between formats of two modules goes through raw pixels:
 //! [`decode_raw`] in one, [`encode_raw`] in the other.
 
 use rupamotion_image::{
     Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, PixelFormat, can_decode,
-    can_encode, can_optimize, decode_as, detect_format, encode_with, optimize as optimize_bytes,
+    can_encode, can_optimize, decode_as, default_quality, detect_format, encode_with,
+    optimize as optimize_bytes,
 };
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -72,8 +73,8 @@ pub fn convert(
 ) -> Result<Vec<u8>, JsError> {
     let to = parse_format(to)?;
     let quality = check_quality(quality)?;
-    if quality.is_some() && to != Format::Png {
-        return Err(JsError::new("lossy mode applies to PNG output"));
+    if quality.is_some() && !matches!(to, Format::Png | Format::Jpeg) {
+        return Err(JsError::new("lossy mode applies to PNG and JPEG output"));
     }
     let effort = parse_effort(effort.as_deref())?;
     let from = match from {
@@ -89,7 +90,8 @@ pub fn convert(
     if from == to && can_optimize(to) {
         let mut options = OptimizeOptions::default();
         options.effort = effort;
-        options.quality = quality;
+        // JPEG to JPEG is encoded again, at the default quality if none is given.
+        options.quality = quality.or(default_quality(to));
         return optimize_bytes(bytes, &options, &Limits::default()).map_err(|e| js_error(&e));
     }
     let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;
@@ -122,7 +124,7 @@ pub fn optimize(
     optimize_bytes(bytes, &options, &Limits::default()).map_err(|error| match error {
         rupamotion_image::Error::UnsupportedFormat => {
             let name = detect_format(bytes).map_or("this format", Format::name);
-            JsError::new(&format!("optimizing {name} is not supported yet; PNG is"))
+            JsError::new(&format!("optimizing {name} is not supported yet; PNG and JPEG are"))
         }
         other => js_error(&other),
     })

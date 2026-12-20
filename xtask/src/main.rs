@@ -28,8 +28,11 @@ Tasks:
 /// the formats listed. Every format the Rust crates can read or write must be
 /// in one (`cargo xtask wasm` checks). The npm package's index.js and node.js
 /// list the same names.
-const WASM_MODULES: &[(&str, &[Format])] =
-    &[("basic", &[Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga]), ("png", &[Format::Png])];
+const WASM_MODULES: &[(&str, &[Format])] = &[
+    ("basic", &[Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga]),
+    ("png", &[Format::Png]),
+    ("jpeg", &[Format::Jpeg]),
+];
 
 /// Gzipped budget for each WASM module. Raising it needs a reason in the pull request.
 const WASM_BUDGET_GZIP: u64 = 500 * 1024;
