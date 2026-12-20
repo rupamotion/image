@@ -10,10 +10,12 @@
     reason = "sample and coefficient arithmetic on values bounded by the image size and 8-bit samples"
 )]
 
+mod coefficients;
 mod dct;
 mod decode;
 mod encode;
 mod entropy;
+mod frame;
 mod huffman;
 mod markers;
 mod optimize;
@@ -25,7 +27,7 @@ mod tuning;
 
 pub use decode::decode;
 pub use encode::{DEFAULT_QUALITY, Options, encode};
-pub use optimize::optimize;
+pub use optimize::{optimize, optimize_lossless};
 
 use rupamotion_image_core::{Decoder, Encoder, Format, Image, Limits, Result};
 

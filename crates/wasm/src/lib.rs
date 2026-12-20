@@ -10,8 +10,7 @@
 
 use rupamotion_image::{
     Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, PixelFormat, can_decode,
-    can_encode, can_optimize, decode_as, default_quality, detect_format, encode_with,
-    optimize as optimize_bytes,
+    can_encode, can_optimize, decode_as, detect_format, encode_with, optimize as optimize_bytes,
 };
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -90,8 +89,7 @@ pub fn convert(
     if from == to && can_optimize(to) {
         let mut options = OptimizeOptions::default();
         options.effort = effort;
-        // JPEG to JPEG is encoded again, at the default quality if none is given.
-        options.quality = quality.or(default_quality(to));
+        options.quality = quality;
         return optimize_bytes(bytes, &options, &Limits::default()).map_err(|e| js_error(&e));
     }
     let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;

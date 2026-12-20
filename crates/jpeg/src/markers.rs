@@ -88,7 +88,7 @@ fn segment(bytes: &[u8], at: usize) -> Option<(u8, &[u8], usize)> {
 }
 
 /// Reads tag 0x0112 (orientation) from IFD0 of a TIFF structure.
-fn exif_orientation(tiff: &[u8]) -> Option<u16> {
+pub(crate) fn exif_orientation(tiff: &[u8]) -> Option<u16> {
     let at = orientation_value_at(tiff)?;
     u16::try_from(read_tiff(tiff, at, 2)?).ok()
 }
@@ -128,6 +128,14 @@ fn orientation_value_at(tiff: &[u8]) -> Option<usize> {
         let entry = ifd.checked_add(2)?.checked_add(i.checked_mul(12)?)?;
         (read_tiff(tiff, entry, 2)? == 0x0112).then(|| entry.checked_add(8)).flatten()
     })
+}
+
+/// A minimal Exif structure holding only `orientation`.
+pub(crate) fn orientation_exif(orientation: u16) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+    tiff.extend_from_slice(&orientation.to_le_bytes());
+    tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    tiff
 }
 
 /// Appends a marker segment. Payloads over 65 533 bytes cannot be stored.

@@ -204,3 +204,51 @@ fn calibrate() {
         eprintln!("CAL {q} {point:.2} (moz SSIM {:.5}, {:.0} bytes)", m.1, m.0);
     }
 }
+
+/// Optimizes every JPEG in `LOSSLESS_DIR` losslessly and reports savings,
+/// files returned unchanged, and any whose pixels would change.
+#[test]
+#[ignore = "hand-run tuning harness"]
+fn lossless() {
+    let dir = std::env::var("LOSSLESS_DIR").unwrap();
+    let mut paths: Vec<PathBuf> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    paths.sort();
+    let (mut before, mut after) = (0_usize, 0_usize);
+    for path in paths.iter().filter(|p| p.extension().is_some_and(|e| e == "jpg")) {
+        let bytes = std::fs::read(path).unwrap();
+        let start = std::time::Instant::now();
+        let reader = crate::coefficients::read(&bytes, &Limits::default())
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        let out = crate::optimize_lossless(
+            &bytes,
+            rupamotion_image_core::Effort::Default,
+            false,
+            &Limits::default(),
+        );
+        let name = path.file_name().unwrap().to_string_lossy();
+        match out {
+            Ok(out) => {
+                let same = decode(&out, &Limits::default()).unwrap()
+                    == decode(&bytes, &Limits::default()).unwrap();
+                before += bytes.len();
+                after += out.len();
+                eprintln!(
+                    "{name:32} {:8} -> {:8} {:+6.2}% {:4}ms {}{}",
+                    bytes.len(),
+                    out.len(),
+                    (out.len() as f64 / bytes.len() as f64 - 1.0) * 100.0,
+                    start.elapsed().as_millis(),
+                    if out == bytes { "UNCHANGED " } else { "" },
+                    if same { "" } else { "PIXELS DIFFER" },
+                );
+                if let Err(e) = reader {
+                    eprintln!("    reader: {e}");
+                }
+            }
+            Err(e) => eprintln!("{name:32} error {e}"),
+        }
+    }
+    eprintln!("TOTAL {before} -> {after} ({:+.2}%)", (after as f64 / before as f64 - 1.0) * 100.0);
+}

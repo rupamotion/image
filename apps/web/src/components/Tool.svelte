@@ -116,8 +116,10 @@ async function run(row: Row) {
     row.source = byId(await detectFormat(bytes)) ?? byExtension(row.file.name);
     const format = byId(target);
     if (!format) throw new Error(`unknown output format ${target}`);
-    // JPEG is always lossy; PNG only in lossy mode.
-    const lossy = target === "jpeg" || (target === "png" && mode === "lossy");
+    // PNG is lossy only in lossy mode. JPEG to JPEG can keep its pixels;
+    // any other image becomes a JPEG at the chosen quality.
+    const keepsJpeg = target === "jpeg" && mode === "lossless" && row.source?.id === "jpeg";
+    const lossy = target === "jpeg" ? !keepsJpeg : target === "png" && mode === "lossy";
     const encoded = await convert(bytes, target, {
       from: row.source?.id,
       effort,
@@ -211,6 +213,8 @@ function onDrop(event: DragEvent) {
             <option value="max">Max</option>
           </select>
         </label>
+      {/if}
+      {#if target === "png" || target === "jpeg"}
         <label>
           Mode
           <select bind:value={mode} onchange={retarget}>
@@ -219,6 +223,7 @@ function onDrop(event: DragEvent) {
           </select>
         </label>
       {/if}
+      <!-- Lossless JPEG output still needs a quality for sources that are not JPEG. -->
       {#if target === "jpeg" || (target === "png" && mode === "lossy")}
         <label>
           Quality
@@ -297,8 +302,9 @@ function onDrop(event: DragEvent) {
   <div class="notes">
     <p>PNG to PNG is optimized: a smaller file, exactly the same pixels.</p>
     <p>
-      JPEG is encoded again at the chosen quality; you get the original back if that would not
-      make it smaller.
+      JPEG to JPEG in lossless mode keeps every pixel too, with new Huffman tables and progressive
+      scans; lossy mode encodes it again at the chosen quality. Other images become JPEG at that
+      quality. You never get a file larger than the original.
     </p>
     <p>
       Lossy mode reduces PNG to at most 256 colors where you cannot tell the difference (quality

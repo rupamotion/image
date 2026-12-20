@@ -147,8 +147,10 @@ test("writes, recompresses and reads JPEG", async () => {
   assert.equal(await detectFormat(jpeg), "jpeg");
   const pnm = await convert(jpeg, "pnm");
   assert.equal(pnm.length, IMAGE.length, "same size of image");
-  // Lossless optimization of JPEG is not available; lossy mode is.
-  await assert.rejects(optimize(jpeg), /lossless JPEG optimization/);
+  // Lossless optimization keeps the pixels; lossy mode makes it smaller still.
+  const same = await optimize(jpeg);
+  assert.ok(same.length <= jpeg.length);
+  assert.deepEqual(await convert(same, "pnm"), pnm);
   const again = await optimize(jpeg, { quality: 50 });
   assert.ok(again.length <= jpeg.length);
   assert.ok((await convert(jpeg, "jpeg")).length <= jpeg.length);

@@ -67,8 +67,8 @@ pub struct OptimizeOptions {
     /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
     /// good default); `None` keeps every pixel. PNG reduces the image to a
     /// palette of at most 256 colors with dithering, and stays lossless when
-    /// no palette reaches the quality. JPEG is encoded again at this quality;
-    /// it cannot be optimized losslessly yet.
+    /// no palette reaches the quality. JPEG is encoded again at this quality
+    /// (or optimized losslessly, if that is smaller).
     pub quality: Option<u8>,
 }
 
@@ -110,8 +110,8 @@ pub const fn can_encode(format: Format) -> bool {
     basic_format(format) || png_format(format) || jpeg_format(format)
 }
 
-/// Whether [`optimize`] can make files of `format` smaller: PNG losslessly
-/// or lossily, JPEG lossily only (with a quality), for now.
+/// Whether [`optimize`] can make files of `format` smaller, losslessly or in
+/// lossy mode: PNG and JPEG.
 #[must_use]
 pub const fn can_optimize(format: Format) -> bool {
     png_format(format) || jpeg_format(format)
@@ -206,15 +206,15 @@ pub fn encode_with(image: &Image, format: Format, options: &EncodeOptions) -> Re
 }
 
 /// Makes a file smaller, detecting its format: without changing a single
-/// pixel, or in lossy mode with [`OptimizeOptions::quality`]. JPEG needs
-/// lossy mode for now. Returns the input unchanged when it cannot be made
+/// pixel, or in lossy mode with [`OptimizeOptions::quality`]. PNG is encoded
+/// again; JPEG keeps its coefficients and gets new Huffman tables and
+/// progressive scans. Returns the input unchanged when it cannot be made
 /// smaller.
 ///
 /// # Errors
 ///
 /// [`Error::UnknownFormat`], [`Error::UnsupportedFormat`] if this build cannot
-/// optimize the format, [`Error::UnsupportedFeature`] for JPEG without a
-/// quality, or any decoding or encoding error.
+/// optimize the format, or any decoding or encoding error.
 pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Result<Vec<u8>> {
     match detect_format(bytes).ok_or(Error::UnknownFormat)? {
         #[cfg(feature = "png")]
@@ -231,9 +231,7 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
                 jpeg_options.effort = options.effort;
                 jpeg::optimize(bytes, &jpeg_options, options.keep_metadata, limits)
             }
-            None => Err(Error::UnsupportedFeature {
-                feature: "lossless JPEG optimization (use lossy mode with a quality)",
-            }),
+            None => jpeg::optimize_lossless(bytes, options.effort, options.keep_metadata, limits),
         },
         _ => {
             let _ = (options, limits);
@@ -243,30 +241,17 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
 }
 
 /// Converts an encoded image to another format, detecting the source format.
-/// Converting a format to itself optimizes it where supported: PNG without
-/// changing a pixel, JPEG at the default quality.
+/// Converting a format to itself optimizes it where supported, without
+/// changing a pixel.
 ///
 /// # Errors
 ///
 /// Any error from [`decode`] or [`encode`].
 pub fn convert(bytes: &[u8], to: Format, limits: &Limits) -> Result<Vec<u8>> {
     if detect_format(bytes) == Some(to) && can_optimize(to) {
-        let options =
-            OptimizeOptions { quality: default_quality(to), ..OptimizeOptions::default() };
-        return optimize(bytes, &options, limits);
+        return optimize(bytes, &OptimizeOptions::default(), limits);
     }
     encode(&decode(bytes, limits)?, to)
-}
-
-/// The quality optimizing `format` uses when none is given: JPEG cannot be
-/// optimized losslessly, so it is encoded again at its default quality.
-#[must_use]
-pub const fn default_quality(format: Format) -> Option<u8> {
-    match format {
-        #[cfg(feature = "jpeg")]
-        Format::Jpeg => Some(jpeg::DEFAULT_QUALITY),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -314,11 +299,10 @@ mod tests {
         assert_eq!(detect_format(&jpeg), Some(Format::Jpeg));
         let back = decode(&jpeg, &Limits::default()).unwrap();
         assert_eq!((back.width(), back.height()), (2, 1));
-        let lossless = OptimizeOptions::default();
-        assert!(matches!(
-            optimize(&jpeg, &lossless, &Limits::default()),
-            Err(Error::UnsupportedFeature { .. })
-        ));
+        // Lossless optimization keeps every pixel.
+        let lossless = optimize(&jpeg, &OptimizeOptions::default(), &Limits::default()).unwrap();
+        assert!(lossless.len() <= jpeg.len());
+        assert_eq!(decode(&lossless, &Limits::default()).unwrap(), back);
         assert!(convert(&jpeg, Format::Jpeg, &Limits::default()).unwrap().len() <= jpeg.len());
     }
 

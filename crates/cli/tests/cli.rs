@@ -332,10 +332,10 @@ fn writes_recompresses_and_reads_jpeg() {
     let jpeg = std::fs::read(dir.path("photo.jpg")).unwrap();
     assert!(jpeg.starts_with(&[0xFF, 0xD8, 0xFF]));
 
-    // Recompressing needs lossy mode, asked for explicitly.
-    let output = rupa_image(&["optimize", &dir.path("photo.jpg"), "-d", &dir.path("out")]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--lossy or --quality"));
+    // Without lossy mode the pixels stay; ours are optimized already.
+    let output = rupa_image(&["optimize", &dir.path("photo.jpg"), "-d", &dir.path("same")]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(std::fs::read(dir.path("same/photo.jpg")).unwrap().len() <= jpeg.len());
     let output =
         rupa_image(&["optimize", &dir.path("photo.jpg"), "-d", &dir.path("out"), "-q", "60"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

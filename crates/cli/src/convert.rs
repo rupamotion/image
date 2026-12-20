@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use rupamotion_image::{
     Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, can_decode, can_optimize,
-    decode_as, default_quality, detect_format, encode_with, optimize,
+    decode_as, detect_format, encode_with, optimize,
 };
 
 use crate::output::{format_change, format_size, json_string};
@@ -186,17 +186,7 @@ fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> 
         let mut options = OptimizeOptions::default();
         options.effort = job.effort;
         options.keep_metadata = job.keep_metadata;
-        // Converting JPEG to JPEG encodes it again, at the default quality if
-        // none is given; optimizing it needs lossy mode, asked for explicitly.
-        options.quality = match job.action {
-            Action::Convert(_) => job.quality.or(default_quality(from)),
-            Action::Optimize => job.quality,
-        };
-        if options.quality.is_none() && from == Format::Jpeg {
-            return Err(String::from(
-                "optimizing JPEG without changing pixels is not supported yet; use --lossy or --quality",
-            ));
-        }
+        options.quality = job.quality;
         let encoded = optimize(&bytes, &options, &limits).map_err(|e| e.to_string())?;
         let (width, height) = encoded_size(&encoded);
         (encoded, width, height)

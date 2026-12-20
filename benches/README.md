@@ -78,24 +78,47 @@ Pillow 13.0 (libjpeg-turbo), sharp 0.35.6 (mozjpeg), ffmpeg 9.0 with libvmaf. Th
 
 | Quality | rupa default                           | mozjpeg                            | libjpeg-turbo                        |
 | ------: | -------------------------------------- | ---------------------------------- | ------------------------------------ |
-|      50 | **765 952** · SSIM 0.8848 · VMAF 87.32 | 771 475 · SSIM 0.8851 · VMAF 87.44 | 1 020 207 · SSIM 0.9054 · VMAF 91.06 |
-|      60 | **889 438** · 0.9005 · 89.10           | 909 442 · 0.9008 · 89.39           | 1 174 845 · 0.9169 · 92.19           |
-|      70 | **1 072 257** · 0.9181 · 91.02         | 1 112 657 · 0.9183 · 91.19         | 1 406 820 · 0.9303 · 93.43           |
-|      80 | **1 387 457** · 0.9387 · 93.18         | 1 485 461 · 0.9385 · 93.21         | 1 774 627 · 0.9455 · 94.64           |
-|      90 | **2 016 916** · 0.9615 · 95.03         | 2 258 634 · 0.9614 · 95.07         | 2 603 444 · 0.9654 · 95.87           |
+|      50 | **754 578** · SSIM 0.8848 · VMAF 87.32 | 771 475 · SSIM 0.8851 · VMAF 87.44 | 1 020 207 · SSIM 0.9054 · VMAF 91.06 |
+|      60 | **876 633** · 0.9005 · 89.10           | 909 442 · 0.9008 · 89.39           | 1 174 845 · 0.9169 · 92.19           |
+|      70 | **1 058 311** · 0.9181 · 91.02         | 1 112 657 · 0.9183 · 91.19         | 1 406 820 · 0.9303 · 93.43           |
+|      80 | **1 371 997** · 0.9387 · 93.18         | 1 485 461 · 0.9385 · 93.21         | 1 774 627 · 0.9455 · 94.64           |
+|      90 | **2 000 811** · 0.9615 · 95.03         | 2 258 634 · 0.9614 · 95.07         | 2 603 444 · 0.9654 · 95.87           |
 
 BD-rates of rupa:
 
 | Against       |        SSIM |        PSNR |       VMAF |       XPSNR |
 | ------------- | ----------: | ----------: | ---------: | ----------: |
-| mozjpeg       |  **−4.9 %** | **−18.8 %** | **−3.1 %** | **−14.9 %** |
-| libjpeg-turbo | **−12.0 %** | **−24.5 %** |     +4.2 % | **−21.2 %** |
+| mozjpeg       |  **−6.1 %** | **−19.8 %** | **−4.3 %** | **−15.9 %** |
+| libjpeg-turbo | **−13.0 %** | **−25.4 %** |     +3.1 % | **−22.1 %** |
 
-rupa's quality numbers are calibrated to mozjpeg's: each gives about the same mean SSIM (the rows above agree to ±0.0003), so the same setting gives a smaller file, 0.7 % at quality 50 and 10.7 % at 90. libjpeg-turbo gives higher quality, and larger files, at the same number. Against mozjpeg rupa wins by all four measures. Against libjpeg-turbo it loses by VMAF, which favors libjpeg-turbo's Annex K tables (mozjpeg loses to them by VMAF too).
+rupa's quality numbers are calibrated to mozjpeg's: each gives about the same mean SSIM (the rows above agree to ±0.0003), so the same setting gives a smaller file, 2.2 % at quality 50 and 11.4 % at 90. libjpeg-turbo gives higher quality, and larger files, at the same number. Against mozjpeg rupa wins by all four measures. Against libjpeg-turbo it loses by VMAF, which favors libjpeg-turbo's Annex K tables (mozjpeg loses to them by VMAF too).
 
-How: quantization tables of our own, much flatter than Annex K, tuned on half of these photographs for SSIM and PSNR and checked on the other half (`crates/jpeg/src/tuning.rs`); trellis quantization; Huffman tables per image; and progressive scans, which save 1.3 % (quality 60) to 4.6 % (quality 90) over baseline files. Encoding takes about 140 ms per photograph at the default effort (mozjpeg through sharp: about 80 ms).
+How: quantization tables of our own, much flatter than Annex K, tuned on half of these photographs for SSIM and PSNR and checked on the other half (`crates/jpeg/src/tuning.rs`); trellis quantization; Huffman tables per image; and progressive scans: the IJG script, spectral selection, and a script searched for each image, whichever is smallest. Encoding takes about 200 ms per photograph at the default effort (mozjpeg through sharp: about 80 ms).
 
-What is left: winning at low quality by more than 1–2 %, keeping libjpeg-turbo's VMAF advantage in view, tuning on more than one set of photographs, and lossless optimization of existing JPEGs (new Huffman tables and progressive scans without decoding to pixels).
+What is left: winning at low quality by more than 1–2 %, keeping libjpeg-turbo's VMAF advantage in view, and tuning on more than one set of photographs.
+
+### Lossless JPEG
+
+`rupa-image optimize` without a quality on JPEG files from other encoders, the first six Kodak photographs each, every result checked to decode to the original's pixels (none differed):
+
+| Source                                                     | Files | Before (bytes) | After (bytes) |     Change |
+| ---------------------------------------------------------- | ----: | -------------: | ------------: | ---------: |
+| libjpeg-turbo baseline, standard tables (q85)              |     6 |        574 509 |       543 658 | **−5.4 %** |
+| … 4:4:4 (q90)                                              |     6 |        858 600 |       812 466 | **−5.4 %** |
+| … 4:2:2 (q75)                                              |     6 |        451 156 |       430 233 | **−4.6 %** |
+| … gray (q80)                                               |     6 |        443 048 |       420 973 | **−5.0 %** |
+| … CMYK (q80)                                               |     6 |      1 361 481 |     1 276 393 | **−6.2 %** |
+| … with restart markers (q80)                               |     6 |        492 441 |       462 248 | **−6.1 %** |
+| libjpeg-turbo progressive, optimized (q85)                 |     6 |        547 830 |       543 658 | **−0.8 %** |
+| … with restart markers (q80)                               |     6 |        474 622 |       462 248 | **−2.6 %** |
+| … odd sizes (q70)                                          |     6 |        365 414 |       359 703 | **−1.6 %** |
+| libjpeg-turbo through Pillow, optimize + progressive (q80) |     6 |        467 295 |       462 248 | **−1.1 %** |
+| mozjpeg through sharp (q50)                                |     6 |        203 678 |       201 441 | **−1.1 %** |
+| mozjpeg through sharp (q80)                                |     6 |        393 857 |       391 864 | **−0.5 %** |
+| mozjpeg through sharp (q95)                                |     6 |        839 269 |       836 890 | **−0.3 %** |
+| ffmpeg (`-q:v 3`)                                          |     3 |        278 964 |       271 241 | **−2.8 %** |
+
+Baseline files gain most from Huffman tables made for them and progressive scans; files libjpeg already optimized gain from the scan script searched for each image, which beats even mozjpeg's own scan optimization. Restart markers are not written again. About 100 ms per photograph. The harness is an ignored test: `LOSSLESS_DIR=<dir of .jpg> cargo test --release -p rupamotion-image-jpeg lossless -- --ignored --nocapture`.
 
 ## Planned
 

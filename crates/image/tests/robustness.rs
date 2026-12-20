@@ -22,7 +22,10 @@
 use std::fs;
 use std::path::Path;
 
-use rupamotion_image::{Effort, EncodeOptions, Format, Image, Limits, decode_as, encode_with};
+use rupamotion_image::{
+    Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, decode_as, detect_format,
+    encode_with, optimize,
+};
 
 const FORMATS: [Format; 5] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png];
 /// Decoded like the others; encoded only for its size, as it is lossy.
@@ -163,7 +166,15 @@ fn corrupted_files_never_panic_and_accepted_images_round_trip() {
             for format in FORMATS.into_iter().chain(LOSSY) {
                 if let Ok(image) = decode_as(&data, format, &limits) {
                     accepted += 1;
-                    assert_round_trips(&image, &format!("{name} mutation {round} as {format:?}"));
+                    let origin = format!("{name} mutation {round} as {format:?}");
+                    assert_round_trips(&image, &origin);
+                    if format == Format::Jpeg && detect_format(&data) == Some(Format::Jpeg) {
+                        // Lossless optimization must keep every pixel.
+                        let optimized = optimize(&data, &OptimizeOptions::default(), &limits)
+                            .unwrap_or_else(|e| panic!("{origin}: optimizing failed: {e}"));
+                        let again = decode_as(&optimized, Format::Jpeg, &limits).unwrap();
+                        assert_eq!(again, image, "{origin}: optimizing changed pixels");
+                    }
                 }
             }
         }

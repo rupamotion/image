@@ -15,55 +15,20 @@ use crate::huffman::{Table, optimal};
 /// One scan: which components, which coefficients (zigzag `start..=end`),
 /// and which bit planes: `low` is the point transform, and `high` the one of
 /// the scan before for the same coefficients (0 for a first scan).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Scan {
-    pub(crate) components: &'static [usize],
+    pub(crate) components: Vec<usize>,
     pub(crate) start: u8,
     pub(crate) end: u8,
     pub(crate) high: u8,
     pub(crate) low: u8,
 }
 
-const fn scan(components: &'static [usize], start: u8, end: u8, high: u8, low: u8) -> Scan {
-    Scan { components, start, end, high, low }
+impl Scan {
+    pub(crate) const fn new(components: Vec<usize>, start: u8, end: u8, high: u8, low: u8) -> Self {
+        Self { components, start, end, high, low }
+    }
 }
-
-/// Scan scripts for Y, Cb, Cr: the IJG library's default progression, and
-/// spectral selection alone, which suits images with less fine detail.
-pub(crate) const COLOR_SCRIPTS: [&[Scan]; 2] = [
-    &[
-        scan(&[0, 1, 2], 0, 0, 0, 1),
-        scan(&[0], 1, 5, 0, 2),
-        scan(&[2], 1, 63, 0, 1),
-        scan(&[1], 1, 63, 0, 1),
-        scan(&[0], 6, 63, 0, 2),
-        scan(&[0], 1, 63, 2, 1),
-        scan(&[0, 1, 2], 0, 0, 1, 0),
-        scan(&[2], 1, 63, 1, 0),
-        scan(&[1], 1, 63, 1, 0),
-        scan(&[0], 1, 63, 1, 0),
-    ],
-    &[
-        scan(&[0, 1, 2], 0, 0, 0, 0),
-        scan(&[0], 1, 5, 0, 0),
-        scan(&[0], 6, 63, 0, 0),
-        scan(&[1], 1, 63, 0, 0),
-        scan(&[2], 1, 63, 0, 0),
-    ],
-];
-
-/// The same scripts for a single gray component.
-pub(crate) const GRAY_SCRIPTS: [&[Scan]; 2] = [
-    &[
-        scan(&[0], 0, 0, 0, 1),
-        scan(&[0], 1, 5, 0, 2),
-        scan(&[0], 6, 63, 0, 2),
-        scan(&[0], 1, 63, 2, 1),
-        scan(&[0], 0, 0, 1, 0),
-        scan(&[0], 1, 63, 1, 0),
-    ],
-    &[scan(&[0], 0, 0, 0, 0), scan(&[0], 1, 5, 0, 0), scan(&[0], 6, 63, 0, 0)],
-];
 
 /// What a scan codes: Huffman symbols of a table, and raw bits.
 enum Event {
@@ -269,6 +234,39 @@ fn ac_refine(scan: &Scan, component: &Component<'_>, table: usize, emit: &mut im
         }
     }
     flush(&mut run_of_blocks, &mut run_bits, emit);
+}
+
+/// Approximate bits of a scan coded with tables made for it: its symbols at
+/// their code lengths, extra bits, and the tables' size. Byte stuffing is
+/// left out. Each scan's size depends only on itself, so a script's size is
+/// the sum of its scans'.
+pub(crate) fn scan_bits(
+    scan: &Scan,
+    components: &[Component<'_>],
+    order: &[(usize, usize)],
+) -> u64 {
+    let mut freqs = [[0_u32; 256]; 4];
+    let mut extra = 0_u64;
+    events(scan, components, order, &mut |event| match event {
+        Event::Symbol(slot, symbol) => {
+            if let Some(f) = freqs.get_mut(slot).and_then(|t| t.get_mut(usize::from(symbol))) {
+                *f = f.saturating_add(1);
+            }
+        }
+        Event::Bits(_, count) => extra += u64::from(count),
+    });
+    let mut bits = extra;
+    for counts in freqs.iter().filter(|c| c.iter().any(|&n| n > 0)) {
+        let table = optimal(counts);
+        // 17 bytes of lengths, one per symbol.
+        bits += 8 * (17 + table.symbols.len() as u64);
+        bits += counts
+            .iter()
+            .zip(&table.codes)
+            .map(|(&n, &(_, length))| u64::from(n) * u64::from(length))
+            .sum::<u64>();
+    }
+    bits
 }
 
 /// One coded scan: the Huffman tables it defines, by id and class, and its data.

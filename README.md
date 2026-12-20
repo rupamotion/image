@@ -24,6 +24,7 @@ One Rust core, three ways to use it:
 ```sh
 npx @rupamotion/image optimize *.png --in-place     # smaller, identical pixels
 npx @rupamotion/image optimize *.png --lossy -d small   # about a third of the size, quality 80
+npx @rupamotion/image optimize *.jpg --in-place     # JPEG too: smaller, identical pixels
 npx @rupamotion/image optimize *.jpg -q 75 -d small     # JPEG encoded again at quality 75
 npx @rupamotion/image convert scan.bmp --to png
 npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
@@ -60,7 +61,7 @@ Every encoder picks the smallest layout that keeps every pixel: gray when the im
 
 Lossy PNG (`--lossy`, `--quality`, `mode: "lossy"`) reduces the image to a palette of at most 256 colors with adaptive dithering, chosen and checked against a quality target; images that cannot reach it stay lossless, and lossy output is never larger than lossless.
 
-JPEG output uses quantization tables of our own, trellis quantization, Huffman tables made for each image, 4:2:0 chroma and progressive scans where they are smaller. Quality numbers (80 by default) give about the visual quality mozjpeg gives at the same number, and on the Kodak photographs our files are smaller than mozjpeg's at equal quality by SSIM, PSNR, VMAF and XPSNR alike. Recompressing a JPEG keeps its color profile, turns it upright, removes camera metadata unless asked, and never returns a larger file. Decoding uses the zune-jpeg crate.
+JPEG output uses quantization tables of our own, trellis quantization, Huffman tables made for each image, 4:2:0 chroma and progressive scans where they are smaller. Quality numbers (80 by default) give about the visual quality mozjpeg gives at the same number, and on the Kodak photographs our files are smaller than mozjpeg's at equal quality by SSIM, PSNR, VMAF and XPSNR alike. Optimizing a JPEG without a quality changes no pixel, as jpegtran does: its coefficients are read by our own code and written again with Huffman tables made for them and progressive scans searched for them, 2–6 % smaller for typical camera and libjpeg files and still 0.1–2.5 % smaller for mozjpeg's own, and every result is decoded and compared with the original. Recompressing it at a quality keeps its color profile, turns it upright, removes camera metadata unless asked, and never returns a larger file. Decoding uses the zune-jpeg crate.
 
 Lossless PNG output is smaller than `oxipng -o max`'s, already at the default effort, on each kind of content in our benchmark of real photos, screenshots, graphics and dithered palettes, and lossy output beats a popular web service on size and measured quality for the photograph we tried: see [benches/README.md](benches/README.md) for numbers and how to reproduce them. Everything, including the quantizer and the DEFLATE encoder, is our own code under the MIT license.
 

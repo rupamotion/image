@@ -23,7 +23,7 @@ Usage:
   rupa-image <command> [options]
 
 Commands:
-  optimize <file>... --in-place     Make PNG files smaller without changing a pixel
+  optimize <file>... --in-place     Make PNG and JPEG files smaller without changing a pixel
   optimize <file>... --lossy -d <dir>  ...or much smaller: PNG with up to 256 colors,
                                     JPEG encoded again at a quality
   optimize <file>... -d <dir>       ...writing the results to another directory
