@@ -43,10 +43,11 @@ function lossyQuality(options) {
 const SIGNATURES = [
   ["png", [0x89, 0x50, 0x4e, 0x47]],
   ["jpeg", [0xff, 0xd8, 0xff]],
+  ["webp", [0x52, 0x49, 0x46, 0x46]],
 ];
 
-/** Formats with a lossy mode: PNG (a palette) and JPEG (always lossy). */
-const LOSSY_TARGETS = new Set(["png", "jpeg"]);
+/** Formats with a lossy mode: PNG (a palette), JPEG (always lossy) and WebP. */
+const LOSSY_TARGETS = new Set(["png", "jpeg", "webp"]);
 
 /** Module that detection loads when the first bytes suggest no other. */
 const FALLBACK_MODULE = "basic";
@@ -103,7 +104,7 @@ export function createApi(modules) {
       const quality = lossyQuality(options);
       const target = parseFormat(to);
       if (quality !== undefined && !LOSSY_TARGETS.has(target.id)) {
-        throw new Error("lossy mode applies to PNG and JPEG output");
+        throw new Error("lossy mode applies to PNG, JPEG and WebP output");
       }
       const source = options.from ? parseFormat(options.from) : byId(await detect(input));
       if (!source) throw new Error("unknown image format");
@@ -123,7 +124,7 @@ export function createApi(modules) {
       const format = byId(await detect(input));
       if (!format?.optimize) {
         throw new Error(
-          `optimizing ${format?.name ?? "this format"} is not supported yet; PNG and JPEG are`,
+          `optimizing ${format?.name ?? "this format"} is not supported yet; PNG, JPEG and WebP are`,
         );
       }
       const module = await load(MODULES[format.id]);

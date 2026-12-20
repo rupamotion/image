@@ -27,6 +27,8 @@ test("tools keep the table order", () => {
     "compress-png",
     "lossy-png",
     "compress-jpeg",
+    "compress-webp",
+    "convert-to-webp",
     "convert-to-bmp",
     "convert-to-qoi",
     "convert-to-tga",
@@ -39,6 +41,10 @@ test("tools keep the table order", () => {
     "bmp-to-jpg",
     "png-to-bmp",
     "png-to-qoi",
+    "png-to-webp",
+    "jpg-to-webp",
+    "webp-to-png",
+    "webp-to-jpg",
   ]);
 });
 
@@ -58,27 +64,29 @@ test("format tables match what the codec reports", async () => {
   assert.deepEqual([...READ_ORDER].toSorted(), both);
 });
 
-test("modes are allowed for the output; effort only for png or choose", () => {
+test("modes are allowed for the output; effort only for png, webp or choose", () => {
   for (const t of tools) {
     const { output, modes, effort } = t.tool;
     if (output !== "choose") {
       for (const m of modes) assert.ok(modesFor(output).includes(m), t.slug);
     }
-    if (effort) assert.ok(output === "png" || output === "choose", t.slug);
+    if (effort) assert.ok(output === "png" || output === "webp" || output === "choose", t.slug);
   }
 });
 
 test("related puts same-output tools first, then same source", () => {
   const list = related(toolBySlug("jpg-to-png"));
   assert.equal(list.length, 6);
-  assert.deepEqual(slugs(list).slice(0, 5), [
+  assert.deepEqual(slugs(list), [
     "compress-png",
     "lossy-png",
     "bmp-to-png",
     "tga-to-png",
     "qoi-to-png",
+    "webp-to-png",
   ]);
-  assert.equal(list[5]!.slug, "compress-jpeg");
+  const toWebp = related(toolBySlug("png-to-webp"));
+  assert.deepEqual(slugs(toWebp).slice(0, 3), ["compress-webp", "convert-to-webp", "jpg-to-webp"]);
   assert.ok(!slugs(list).includes("jpg-to-png"));
   assert.ok(!slugs(list).includes("index"));
 });

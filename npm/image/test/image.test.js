@@ -32,10 +32,14 @@ test("converts between formats and back", async () => {
 });
 
 test("rejects unsupported and damaged input with an Error", async () => {
-  await assert.rejects(convert(IMAGE, "webp"), /writing WebP is not supported/);
+  await assert.rejects(convert(IMAGE, "gif"), /writing GIF is not supported/);
+  await assert.rejects(
+    convert(new TextEncoder().encode("GIF89a\x01\x00\x01\x00"), "qoi"),
+    /reading GIF is not supported/,
+  );
   await assert.rejects(
     convert(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]), "qoi"),
-    /reading WebP is not supported/,
+    Error,
   );
   await assert.rejects(convert(new Uint8Array([0xff, 0xd8, 0xff]), "qoi"), Error);
   await assert.rejects(convert(new Uint8Array([1, 2, 3]), "qoi"), /unknown image format/);
@@ -82,7 +86,7 @@ test("lossy mode makes many-color PNGs smaller and validates options", async () 
   await assert.rejects(optimize(lossless, { quality: 101 }), RangeError);
   await assert.rejects(
     convert(ppm, "qoi", { mode: "lossy" }),
-    /lossy mode applies to PNG and JPEG/,
+    /lossy mode applies to PNG, JPEG and WebP/,
   );
 });
 
@@ -100,7 +104,8 @@ test("lists formats with capabilities", async () => {
   });
   assert.equal(list.find((f) => f.id === "png").optimize, true);
   assert.equal(list.find((f) => f.id === "jpeg").encode, true);
-  assert.equal(list.find((f) => f.id === "webp").encode, false);
+  assert.equal(list.find((f) => f.id === "webp").optimize, true);
+  assert.equal(list.find((f) => f.id === "gif").encode, false);
   list.length = 0; // callers get a copy
   assert.ok((await formats()).length > 0);
 });
@@ -154,4 +159,20 @@ test("writes, recompresses and reads JPEG", async () => {
   const again = await optimize(jpeg, { quality: 50 });
   assert.ok(again.length <= jpeg.length);
   assert.ok((await convert(jpeg, "jpeg")).length <= jpeg.length);
+});
+
+test("writes, optimizes and reads WebP, lossless and lossy", async () => {
+  const lossless = await convert(IMAGE, "webp");
+  assert.equal(await detectFormat(lossless), "webp");
+  assert.deepEqual(await convert(lossless, "pnm"), IMAGE);
+  const again = await optimize(lossless, { effort: "max" });
+  assert.ok(again.length <= lossless.length);
+  assert.deepEqual(await convert(again, "pnm"), IMAGE);
+  const lossy = await convert(IMAGE, "webp", { quality: 75 });
+  assert.equal(await detectFormat(lossy), "webp");
+  assert.equal((await convert(lossy, "pnm")).length, IMAGE.length, "same size of image");
+  // From PNG, in another module, and back.
+  const png = await convert(IMAGE, "png");
+  assert.deepEqual(await convert(await convert(png, "webp"), "png"), png);
+  assert.ok((await optimize(lossy)).length <= lossy.length);
 });

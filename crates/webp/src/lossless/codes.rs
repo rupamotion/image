@@ -93,7 +93,7 @@ pub(crate) fn prefix(value: u32) -> (usize, u32, u32) {
     if v < 4 {
         return (v as usize, 0, 0);
     }
-    let high = 31 - v.leading_zeros();
+    let high = v.ilog2();
     let second = (v >> (high - 1)) & 1;
     let extra = high - 1;
     ((2 * high + second) as usize, extra, v & ((1 << extra) - 1))
@@ -234,7 +234,7 @@ impl DistanceCodes {
     pub(crate) fn new(width: usize) -> Self {
         let mut near: Vec<(usize, u32)> = Vec::with_capacity(120);
         for (i, &(x, y)) in NEIGHBORHOOD.iter().enumerate() {
-            let d = i64::from(x) + i64::from(y) * width as i64;
+            let d = i64::from(x) + i64::from(y) * i64::try_from(width).unwrap_or(i64::MAX / 8);
             let d = d.max(1) as usize;
             if !near.iter().any(|&(nd, _)| nd == d) {
                 near.push((d, i as u32 + 1));
@@ -258,7 +258,7 @@ impl DistanceCodes {
             return code as usize - 120;
         }
         let (x, y) = NEIGHBORHOOD[code as usize - 1];
-        (i64::from(x) + i64::from(y) * width as i64).max(1) as usize
+        (i64::from(x) + i64::from(y) * i64::try_from(width).unwrap_or(0)).max(1) as usize
     }
 }
 
@@ -537,7 +537,7 @@ fn write_lengths(w: &mut BitWriter, lengths: &[u8]) {
     let (mut best, mut code, mut max_symbol) = (full_bits + 1, full_code, None);
     if trimmed.len() >= 2 && trimmed.len() < full.len() {
         let value = trimmed.len() - 2;
-        let needed = (usize::BITS - value.leading_zeros()).max(2) as usize;
+        let needed = value.bit_width().max(2) as usize;
         let nbits = needed + (needed & 1);
         let (bits, trimmed_code) = token_cost(&trimmed);
         if bits + 4 + nbits < best {

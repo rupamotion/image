@@ -32,6 +32,7 @@ const WASM_MODULES: &[(&str, &[Format])] = &[
     ("basic", &[Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga]),
     ("png", &[Format::Png]),
     ("jpeg", &[Format::Jpeg]),
+    ("webp", &[Format::WebP]),
 ];
 
 /// Gzipped budget for each WASM module. Raising it needs a reason in the pull request.

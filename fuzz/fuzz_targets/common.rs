@@ -12,7 +12,8 @@ pub fn limits() -> Limits {
     limits
 }
 
-pub const FORMATS: [Format; 5] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png];
+pub const FORMATS: [Format; 6] =
+    [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png, Format::WebP];
 
 /// Any image a decoder accepts must survive every encoder unchanged.
 pub fn assert_round_trips(image: &Image) {

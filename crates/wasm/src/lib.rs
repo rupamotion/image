@@ -3,7 +3,7 @@
 //! Do not use this crate directly. The `@rupamotion/image` npm package wraps it
 //! with a typed, promise-based API (`npm/image/`).
 //!
-//! The crate is built once per codec group (Cargo features `basic`, `png`, `jpeg`),
+//! The crate is built once per codec group (Cargo features `basic`, `png`, `jpeg`, `webp`),
 //! so a page loads only the codecs it uses. Every module has the same exports.
 //! Converting between formats of two modules goes through raw pixels:
 //! [`decode_raw`] in one, [`encode_raw`] in the other.
@@ -72,8 +72,8 @@ pub fn convert(
 ) -> Result<Vec<u8>, JsError> {
     let to = parse_format(to)?;
     let quality = check_quality(quality)?;
-    if quality.is_some() && !matches!(to, Format::Png | Format::Jpeg) {
-        return Err(JsError::new("lossy mode applies to PNG and JPEG output"));
+    if quality.is_some() && !matches!(to, Format::Png | Format::Jpeg | Format::WebP) {
+        return Err(JsError::new("lossy mode applies to PNG, JPEG and WebP output"));
     }
     let effort = parse_effort(effort.as_deref())?;
     let from = match from {
@@ -101,7 +101,7 @@ pub fn convert(
 
 /// Makes a file smaller: without changing a single pixel, or with `quality`
 /// (0 to 100) in lossy mode, which reduces PNG to at most 256 colors when the
-/// result stays that good. Returns the input unchanged when it cannot be made
+/// result stays that good, and encodes JPEG and WebP again. Returns the input unchanged when it cannot be made
 /// smaller.
 ///
 /// # Errors
@@ -122,7 +122,7 @@ pub fn optimize(
     optimize_bytes(bytes, &options, &Limits::default()).map_err(|error| match error {
         rupamotion_image::Error::UnsupportedFormat => {
             let name = detect_format(bytes).map_or("this format", Format::name);
-            JsError::new(&format!("optimizing {name} is not supported yet; PNG and JPEG are"))
+            JsError::new(&format!("optimizing {name} is not supported yet; PNG, JPEG and WebP are"))
         }
         other => js_error(&other),
     })

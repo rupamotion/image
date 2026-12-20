@@ -13,6 +13,7 @@ import { encodeOptions, keepsOriginal } from "../src/lib/options.ts";
 const FIXTURES: Record<Output, string> = {
   png: "png-rgb24.png",
   jpeg: "jpeg-420.jpg",
+  webp: "webp-lossy.webp",
   bmp: "bmp-pal8.bmp",
   qoi: "qoi-rgb.qoi",
   tga: "tga-bgr24-rle.tga",

@@ -42,13 +42,17 @@ export interface ConvertOptions {
    * signature, so it always needs this.
    */
   from?: Format;
-  /** How hard to search for a small file (PNG, JPEG). Defaults to `"default"`. */
+  /** How hard to search for a small file (PNG, JPEG, WebP). Defaults to `"default"`. */
   effort?: Effort;
-  /** `"lossless"` (the default) or `"lossy"`, for PNG output; JPEG is always lossy. See {@link Mode}. */
+  /**
+   * `"lossless"` (the default) or `"lossy"`, for PNG and WebP output; JPEG is
+   * always lossy. See {@link Mode}.
+   */
   mode?: Mode;
   /**
    * Lossy quality from 0 to 100; implies `mode: "lossy"`. Defaults to 80.
-   * For JPEG output, the usual JPEG quality.
+   * For JPEG output, the usual JPEG quality; for WebP, the quality cwebp
+   * would give at that number.
    */
   quality?: number;
 }
@@ -58,11 +62,11 @@ export interface OptimizeOptions {
   effort?: Effort;
   /** Keep text, time and Exif metadata. Color profiles are always kept. */
   keepMetadata?: boolean;
-  /** `"lossless"` (the default) or `"lossy"`. JPEG needs `"lossy"`. See {@link Mode}. */
+  /** `"lossless"` (the default) or `"lossy"`. See {@link Mode}. */
   mode?: Mode;
   /**
    * Lossy quality from 0 to 100; implies `mode: "lossy"`. Defaults to 80.
-   * JPEG is encoded again at this quality.
+   * JPEG and WebP are encoded again at this quality.
    */
   quality?: number;
 }
@@ -71,7 +75,8 @@ export interface OptimizeOptions {
  * How to compress. `"lossless"` keeps every pixel. `"lossy"` reduces a PNG to
  * at most 256 colors with dithering when the result stays at `quality`
  * (80 matches what most people cannot tell apart; 100 keeps photographs
- * lossless), often three times smaller, and encodes a JPEG again at `quality`.
+ * lossless), often three times smaller, and encodes a JPEG or a WebP again
+ * at `quality`; a WebP written lossy stays lossy.
  */
 export type Mode = "lossless" | "lossy";
 
@@ -87,10 +92,10 @@ export function convert(
 ): Promise<Uint8Array<ArrayBuffer>>;
 
 /**
- * Makes a file smaller: a PNG without changing a single pixel by default, or
- * much smaller with `mode: "lossy"`; a JPEG with `mode: "lossy"` (or a
- * `quality`) only, for now. Resolves to the input unchanged when it cannot be
- * made smaller. Color profiles, gamma and resolution are kept; text, time and
+ * Makes a file smaller: PNG, JPEG and lossless WebP without changing a single
+ * pixel by default (a lossy WebP keeps its image data and loses metadata), or
+ * much smaller with `mode: "lossy"`. Resolves to the input unchanged when it
+ * cannot be made smaller. Color profiles, gamma and resolution are kept; text, time and
  * Exif metadata only with `keepMetadata`.
  */
 export function optimize(

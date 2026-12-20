@@ -9,7 +9,13 @@
     clippy::indexing_slicing,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "8-bit samples in fixed point; positions clamped to the image"
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    reason = "style lints relaxed for dense codec arithmetic; 8-bit samples in fixed point; positions clamped to the image"
 )]
 
 const FIX: i32 = 16;

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 200" aria-hidden="true" focusable="false">
+  <rect id="panel" width="700" height="200" rx="16" fill="#F2F6FA"/>
+  <g id="decor">
+    <circle cx="92" cy="66" r="40" fill="#FFFFFF"/>
+    <circle cx="618" cy="146" r="28" fill="#FFFFFF"/>
+    <circle cx="104" cy="160" r="6" fill="#8B7CF6"/>
+    <circle cx="60" cy="124" r="4" fill="#FFD166"/>
+    <circle cx="640" cy="44" r="5" fill="#8B7CF6"/>
+  </g>
+  <g id="ground">
+    <ellipse cx="216" cy="184" rx="74" ry="7" fill="#D3DFEB"/>
+    <ellipse cx="462" cy="184" rx="52" ry="7" fill="#D3DFEB"/>
+  </g>
+  <g id="file-heavy">
+    <path d="M172 22H254L280 48V160Q280 172 268 172H172Q160 172 160 160V34Q160 22 172 22Z" fill="#D3DFEB" stroke="#13223A" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M162 30H244L270 56V168Q270 180 258 180H162Q150 180 150 168V42Q150 30 162 30Z" fill="#FFFFFF" stroke="#13223A" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M244 30V51Q244 56 249 56H270Z" fill="#D3DFEB" stroke="#13223A" stroke-width="3" stroke-linejoin="round"/>
+    <rect x="164" y="44" width="40.8" height="6" rx="3" fill="#D3DFEB"/>
+    <path d="M170 64H250Q256 64 256 70V112Q256 118 250 118H170Q164 118 164 112V70Q164 64 170 64Z" fill="#8B7CF6"/>
+    <path d="M164 110.4L193.4 86.7L210 99.6L228.4 89.9L256 110.4V112Q256 118 250 118H170Q164 118 164 112Z" fill="#F25C54"/>
+    <circle cx="235.8" cy="79.1" r="7" fill="#FFD166"/>
+    <rect x="164" y="128.5" width="57" height="6" rx="3" fill="#D3DFEB"/>
+    <text x="210" y="165" text-anchor="middle" fill="#13223A" font-size="19" font-weight="800" font-family="Schibsted Grotesk Variable, sans-serif">1.4 MB</text>
+  </g>
+  <g id="trail">
+    <path d="M296 104C350 78 350 130 392 130" fill="none" stroke="#F25C54" stroke-width="6" stroke-linecap="round" stroke-dasharray="1 13"/>
+    <path d="M393 119L404 130L393 141" fill="none" stroke="#F25C54" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g id="file-light">
+    <path d="M432 80H486L504 98V168Q504 180 492 180H432Q420 180 420 168V92Q420 80 432 80Z" fill="#FFFFFF" stroke="#13223A" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M486 80V93Q486 98 491 98H504Z" fill="#D3DFEB" stroke="#13223A" stroke-width="3" stroke-linejoin="round"/>
+    <rect x="430" y="90" width="28.6" height="6" rx="3" fill="#D3DFEB"/>
+    <path d="M436 103H488Q494 103 494 109V133Q494 139 488 139H436Q430 139 430 133V109Q430 103 436 103Z" fill="#FFD166"/>
+    <path d="M430 134L450.5 118.1L462 126.8L474.8 120.3L494 134V133Q494 139 488 139H436Q430 139 430 133Z" fill="#F25C54"/>
+    <circle cx="479.9" cy="113.1" r="4.7" fill="#FFFFFF"/>
+    <rect x="430" y="146" width="39.7" height="6" rx="3" fill="#D3DFEB"/>
+    <text x="462" y="170" text-anchor="middle" fill="#13223A" font-size="13" font-weight="800" font-family="Schibsted Grotesk Variable, sans-serif">0.9 MB</text>
+  </g>
+  <g id="sparkle">
+    <path d="M536 60Q538.8 71.2 550 74Q538.8 76.8 536 88Q533.2 76.8 522 74Q533.2 71.2 536 60Z" fill="#FFD166" stroke="#13223A" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M562 97Q563.8 104.2 571 106Q563.8 107.8 562 115Q560.2 107.8 553 106Q560.2 104.2 562 97Z" fill="#FFD166" stroke="#13223A" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="530" cy="118" r="4" fill="#F25C54"/>
+  </g>
+</svg>

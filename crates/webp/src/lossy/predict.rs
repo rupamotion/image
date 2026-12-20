@@ -7,7 +7,13 @@
     clippy::indexing_slicing,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "positions inside fixed work areas; sums of a few bytes"
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    reason = "style lints relaxed for dense codec arithmetic; positions inside fixed work areas; sums of a few bytes"
 )]
 
 /// Stride of the luma work area: corner, 16 pixels, 4 to the above right.

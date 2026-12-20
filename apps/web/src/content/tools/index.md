@@ -9,7 +9,7 @@ faq:
   - q: Is it free?
     a: Yes. There are no accounts and no limits on file size or the number of files, and the code is open source under the MIT license.
   - q: Which formats can I use?
-    a: PNG, JPEG, BMP, QOI, TGA and Netpbm, both as the image you drop and as the file you get. Netpbm files can be PBM, PGM, PPM or PAM when you drop them, and you get PGM, PPM or PAM. WebP, GIF and AVIF are not supported yet.
+    a: PNG, JPEG, WebP, BMP, QOI, TGA and Netpbm, both as the image you drop and as the file you get. Netpbm files can be PBM, PGM, PPM or PAM when you drop them, and you get PGM, PPM or PAM. Animated WebP, GIF and AVIF are not supported yet.
   - q: Will my file get bigger?
     a: Never when the format stays the same. If a file cannot be made smaller in its own format, you get the original back, whatever the format. Converting to another format can give a larger file, for example a JPG photo saved as PNG.
   - q: Is there a command-line version?

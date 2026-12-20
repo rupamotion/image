@@ -6,7 +6,13 @@
     clippy::indexing_slicing,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "token tree nodes, bands and contexts are small fixed indexes"
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    reason = "style lints relaxed for dense codec arithmetic; token tree nodes, bands and contexts are small fixed indexes"
 )]
 
 use super::bool::{BoolWriter, bit_cost};

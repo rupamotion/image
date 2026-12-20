@@ -29,11 +29,13 @@ let { config, children }: Props = $props();
 /** Formats browsers show without help; others are previewed as PNG. */
 const VIEWABLE = new Set<Format>(["png", "bmp", "jpeg", "gif", "webp", "avif", "ico"]);
 /** Outputs whose own file serves as the thumbnail. */
-const THUMBED = new Set<Format>(["png", "jpeg", "bmp"]);
+const THUMBED = new Set<Format>(["png", "jpeg", "webp", "bmp"]);
 
-const MODE_LABELS: Record<"png" | "jpeg", Record<ModeId, string>> = {
+type Moded = "png" | "jpeg" | "webp";
+const MODE_LABELS: Record<Moded, Record<ModeId, string>> = {
   png: { lossless: "Lossless", lossy: "256 colors" },
   jpeg: { lossy: "Smaller", lossless: "Lossless" },
+  webp: { lossy: "Smaller", lossless: "Lossless" },
 };
 
 const EFFORTS: { value: Effort; label: string }[] = [
@@ -65,11 +67,13 @@ const outputs = $derived(
     .map((id) => ({ value: id, label: FORMAT_NAMES[id] })),
 );
 const modeOptions = $derived(
-  target === "png" || target === "jpeg"
-    ? modes.map((id) => ({ value: id, label: MODE_LABELS[target as "png" | "jpeg"][id] }))
+  target in MODE_LABELS
+    ? modes.map((id) => ({ value: id, label: MODE_LABELS[target as Moded][id] }))
     : [],
 );
-const showQuality = $derived(target === "jpeg" || (target === "png" && mode === "lossy"));
+const showQuality = $derived(
+  target === "jpeg" || ((target === "png" || target === "webp") && mode === "lossy"),
+);
 
 const done = $derived(rows.filter((row) => row.status === "done"));
 const summary = $derived.by(() => {
@@ -269,7 +273,7 @@ async function downloadAll() {
     {#if modeOptions.length >= 2}
       <Segmented legend="Mode" name="mode" options={modeOptions} bind:value={mode} onchange={retarget} />
     {/if}
-    {#if config.effort && target === "png"}
+    {#if config.effort && (target === "png" || target === "webp")}
       <Segmented legend="Effort" name="effort" options={EFFORTS} bind:value={effort} onchange={retarget} />
     {/if}
     {#if showQuality}

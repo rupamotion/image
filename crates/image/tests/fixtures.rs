@@ -44,7 +44,16 @@ fn tolerance(name: &str) -> u8 {
         "jpeg-444.jpg" | "jpeg-cmyk.jpg" => 2,
         // ffmpeg places subsampled chroma as MPEG video does, half a chroma
         // pixel left of where JFIF puts it (and libjpeg and browsers read it).
-        "jpeg-420.jpg" | "jpeg-422.jpg" | "jpeg-progressive.jpg" | "jpeg-restart.jpg" => 12,
+        // For lossy WebP it repeats chroma, where libwebp and browsers
+        // interpolate ("fancy upsampling"), as our decoder does.
+        "jpeg-420.jpg"
+        | "jpeg-422.jpg"
+        | "jpeg-progressive.jpg"
+        | "jpeg-restart.jpg"
+        | "webp-lossy.webp" => 12,
+        // This fixture's colors change sharply under a noisy alpha plane, so
+        // the two upsamplings disagree more; its alpha must still match exactly.
+        "webp-lossy-alpha.webp" => 48,
         _ => 0,
     }
 }
@@ -90,6 +99,14 @@ fn decodes_every_fixture_like_ffmpeg() {
             our_pixels(&path, wide).and_then(|ours| compare(&ours, &reference, tolerance(&name)));
         if let Err(error) = result {
             failures.push(format!("{name}: {error}"));
+        }
+        // Alpha is lossless in every format, lossy WebP included.
+        if !wide {
+            let ours = our_pixels(&path, false).unwrap_or_default();
+            let alpha = |p: &[u8]| p.iter().skip(3).step_by(4).copied().collect::<Vec<u8>>();
+            if alpha(&ours) != alpha(&reference) {
+                failures.push(format!("{name}: alpha differs"));
+            }
         }
         checked.push(name);
     }

@@ -114,7 +114,7 @@ pub(crate) fn iwht(block: &mut [i32; 16]) {
         block[8 + i] = a1 - b1;
         block[12 + i] = d1 - c1;
     }
-    for row in block.chunks_exact_mut(4) {
+    for row in block.as_chunks_mut::<4>().0 {
         let a1 = row[0] + row[3];
         let b1 = row[1] + row[2];
         let c1 = row[1] - row[2];

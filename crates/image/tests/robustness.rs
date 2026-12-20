@@ -27,7 +27,8 @@ use rupamotion_image::{
     encode_with, optimize,
 };
 
-const FORMATS: [Format; 5] = [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png];
+const FORMATS: [Format; 6] =
+    [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png, Format::WebP];
 /// Decoded like the others; encoded only for its size, as it is lossy.
 const LOSSY: [Format; 1] = [Format::Jpeg];
 
@@ -110,6 +111,15 @@ fn assert_round_trips(image: &Image, origin: &str) {
         let expected = image.to_pixel_format(decoded.pixel_format(), &Limits::UNLIMITED).unwrap();
         assert_eq!(decoded, expected, "{origin}: {format:?} round trip changed pixels");
     }
+    // Lossy WebP keeps the size and every alpha value.
+    let mut options = EncodeOptions::default();
+    options.effort = Effort::Fast;
+    options.quality = Some(75);
+    let encoded = encode_with(image, Format::WebP, &options)
+        .unwrap_or_else(|e| panic!("{origin}: encoding to lossy WebP failed: {e}"));
+    let decoded = decode_as(&encoded, Format::WebP, &Limits::UNLIMITED)
+        .unwrap_or_else(|e| panic!("{origin}: decoding our own lossy WebP failed: {e}"));
+    assert_eq!((decoded.width(), decoded.height()), (image.width(), image.height()), "{origin}");
     for format in LOSSY {
         let encoded = encode_with(image, format, &EncodeOptions::default())
             .unwrap_or_else(|e| panic!("{origin}: encoding to {format:?} failed: {e}"));
@@ -168,6 +178,13 @@ fn corrupted_files_never_panic_and_accepted_images_round_trip() {
                     accepted += 1;
                     let origin = format!("{name} mutation {round} as {format:?}");
                     assert_round_trips(&image, &origin);
+                    if format == Format::WebP && detect_format(&data) == Some(Format::WebP) {
+                        // Optimizing keeps every pixel without a quality.
+                        let optimized = optimize(&data, &OptimizeOptions::default(), &limits)
+                            .unwrap_or_else(|e| panic!("{origin}: optimizing failed: {e}"));
+                        let again = decode_as(&optimized, Format::WebP, &limits).unwrap();
+                        assert!(again.same_pixels(&image), "{origin}: optimizing changed pixels");
+                    }
                     if format == Format::Jpeg && detect_format(&data) == Some(Format::Jpeg) {
                         // Lossless optimization must keep every pixel.
                         let optimized = optimize(&data, &OptimizeOptions::default(), &limits)

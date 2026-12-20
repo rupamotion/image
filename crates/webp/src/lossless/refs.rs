@@ -7,7 +7,13 @@
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "positions stay below the pixel count, lengths below 4096"
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    reason = "style lints relaxed for dense codec arithmetic; positions stay below the pixel count, lengths below 4096"
 )]
 
 use rupamotion_image_core::Effort;
@@ -450,7 +456,11 @@ mod tests {
             .map(|i| {
                 seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 let x = (i % width) as u32;
-                if (seed >> 16) % 5 == 0 { seed } else { 0xff00_0000 | (x / 4 * 0x0102_03) }
+                if (seed >> 16).is_multiple_of(5) {
+                    seed
+                } else {
+                    0xff00_0000 | (x / 4 * 0x01_0203)
+                }
             })
             .collect();
         for effort in [Effort::Fast, Effort::Default, Effort::Max] {

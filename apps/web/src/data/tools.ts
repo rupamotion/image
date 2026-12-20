@@ -1,4 +1,4 @@
-export type Output = "png" | "jpeg" | "bmp" | "qoi" | "pnm" | "tga";
+export type Output = "png" | "jpeg" | "webp" | "bmp" | "qoi" | "pnm" | "tga";
 export type ModeId = "lossless" | "lossy";
 export type Family = "all" | "compress" | "convert" | "pair";
 
@@ -7,7 +7,7 @@ export interface ToolConfig {
   output: Output | "choose";
   /** First is the default; [] means no mode control. Ignored when output is "choose". */
   modes: ModeId[];
-  /** Show the PNG effort control. */
+  /** Show the effort control (PNG and WebP output). */
   effort: boolean;
   /** Formats named first in the drop zone; [] means the default order. */
   accept: Output[];
@@ -28,6 +28,7 @@ export interface ToolEntry {
 export const FORMAT_NAMES: Record<Output, string> = {
   png: "PNG",
   jpeg: "JPEG",
+  webp: "WebP",
   bmp: "BMP",
   qoi: "QOI",
   pnm: "Netpbm",
@@ -36,7 +37,7 @@ export const FORMAT_NAMES: Record<Output, string> = {
 
 export const SOURCE_LABELS: Record<Output, string> = { ...FORMAT_NAMES, jpeg: "JPG" };
 
-export const READ_ORDER: Output[] = ["png", "jpeg", "bmp", "qoi", "tga", "pnm"];
+export const READ_ORDER: Output[] = ["png", "jpeg", "webp", "bmp", "qoi", "tga", "pnm"];
 
 function make(
   slug: string,
@@ -85,6 +86,30 @@ export const tools: ToolEntry[] = [
       accept: ["jpeg"],
     },
   ),
+  make(
+    "compress-webp",
+    "WebP Compressor",
+    "Make WebP images smaller, with or without loss.",
+    "compress",
+    {
+      output: "webp",
+      modes: ["lossy", "lossless"],
+      effort: true,
+      accept: ["webp"],
+    },
+  ),
+  make(
+    "convert-to-webp",
+    "Convert to WebP",
+    "Turn any supported image into a smaller WebP file.",
+    "convert",
+    {
+      output: "webp",
+      modes: ["lossy", "lossless"],
+      effort: true,
+      accept: [],
+    },
+  ),
   make("convert-to-bmp", "Convert to BMP", "Turn any supported image into a BMP file.", "convert", {
     output: "bmp",
     modes: [],
@@ -123,6 +148,10 @@ export const tools: ToolEntry[] = [
   pair("bmp", "jpeg", ["lossy"], false),
   pair("png", "bmp", [], false),
   pair("png", "qoi", [], false),
+  pair("png", "webp", ["lossless", "lossy"], true),
+  pair("jpeg", "webp", ["lossy", "lossless"], true),
+  pair("webp", "png", ["lossless"], true),
+  pair("webp", "jpeg", ["lossy"], false),
 ];
 
 function pair(source: Output, output: Output, modes: ModeId[], effort: boolean): ToolEntry {
@@ -140,6 +169,7 @@ function pair(source: Output, output: Output, modes: ModeId[], effort: boolean):
 export function modesFor(output: Output): ModeId[] {
   if (output === "png") return ["lossless", "lossy"];
   if (output === "jpeg") return ["lossy", "lossless"];
+  if (output === "webp") return ["lossy", "lossless"];
   return [];
 }
 

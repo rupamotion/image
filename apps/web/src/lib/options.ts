@@ -2,8 +2,8 @@ import type { ConvertOptions, Effort, Format } from "@rupamotion/image";
 import type { ModeId, Output } from "../data/tools.ts";
 
 /**
- * PNG is lossy only in lossy mode. JPEG to JPEG can keep its pixels in
- * lossless mode; any other image becomes a JPEG at the chosen quality.
+ * PNG and WebP are lossy only in lossy mode. JPEG to JPEG can keep its pixels
+ * in lossless mode; any other image becomes a JPEG at the chosen quality.
  */
 export function encodeOptions(
   output: Output,
@@ -13,7 +13,8 @@ export function encodeOptions(
   effort: Effort,
 ): ConvertOptions {
   const keepsJpeg = output === "jpeg" && mode === "lossless" && source === "jpeg";
-  const lossy = output === "jpeg" ? !keepsJpeg : output === "png" && mode === "lossy";
+  const lossy =
+    output === "jpeg" ? !keepsJpeg : (output === "png" || output === "webp") && mode === "lossy";
   return { from: source, effort, ...(lossy ? { mode: "lossy" as const, quality } : {}) };
 }
 

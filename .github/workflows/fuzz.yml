@@ -31,6 +31,8 @@ jobs:
             optimize_png,
             decode_jpeg,
             optimize_jpeg,
+            decode_webp,
+            optimize_webp,
             deflate,
           ]
     steps:
@@ -40,7 +42,7 @@ jobs:
         with:
           tool: cargo-fuzz
       - name: Seed the corpus with the test fixtures
-        run: mkdir -p fuzz/corpus/${{ matrix.target }} && cp tests/fixtures/*.{bmp,qoi,pbm,pgm,ppm,pam,tga,png,jpg} fuzz/corpus/${{ matrix.target }}/
+        run: mkdir -p fuzz/corpus/${{ matrix.target }} && cp tests/fixtures/*.{bmp,qoi,pbm,pgm,ppm,pam,tga,png,jpg,webp} fuzz/corpus/${{ matrix.target }}/
       - name: Fuzz
         run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || '600' }}
       - name: Upload crashing inputs

@@ -92,3 +92,17 @@ path = "fuzz_targets/optimize_jpeg.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decode_webp"
+path = "fuzz_targets/decode_webp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "optimize_webp"
+path = "fuzz_targets/optimize_webp.rs"
+test = false
+doc = false
+bench = false

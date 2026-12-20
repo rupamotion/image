@@ -7,7 +7,7 @@ export interface Hint {
   label: string;
 }
 
-/** A pointer to the better format when a PNG/JPEG conversion made the file bigger. */
+/** A pointer to the better format when a conversion made the file bigger. */
 export function hint(
   source: Format | undefined,
   output: Output,
@@ -20,6 +20,13 @@ export function hint(
       text: "Photos stay smaller as JPEG.",
       href: "/compress-jpeg/",
       label: "JPEG Compressor",
+    };
+  }
+  if (source === "webp" && (output === "png" || output === "jpeg")) {
+    return {
+      text: "This image stays smaller as WebP.",
+      href: "/compress-webp/",
+      label: "WebP Compressor",
     };
   }
   if (source === "png" && output === "jpeg") {

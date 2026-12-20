@@ -15,7 +15,13 @@
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "macroblock positions and 8-bit samples in fixed-size blocks"
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    reason = "style lints relaxed for dense codec arithmetic; macroblock positions and 8-bit samples in fixed-size blocks"
 )]
 
 pub(crate) mod bool;
@@ -673,11 +679,8 @@ fn segment_probs(mbs: &[Mb]) -> [u8; 3] {
         counts[usize::from(mb.segment & 3)] += 1;
     }
     let prob = |zeros: u64, ones: u64| {
-        if zeros + ones == 0 {
-            255
-        } else {
-            ((zeros * 255 + (zeros + ones) / 2) / (zeros + ones)).clamp(1, 255) as u8
-        }
+        let total = zeros + ones;
+        (zeros * 255 + total / 2).checked_div(total).map_or(255, |p| p.clamp(1, 255) as u8)
     };
     [
         prob(counts[0] + counts[1], counts[2] + counts[3]),

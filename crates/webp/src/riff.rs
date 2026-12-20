@@ -13,26 +13,32 @@ pub(crate) struct Chunk<'a> {
 ///
 /// # Errors
 ///
-/// Fails when the RIFF header is missing or a chunk runs past the end.
+/// Fails when the RIFF header is missing. A chunk whose data runs past the
+/// end keeps the data that is there; a chunk header cut short is ignored.
 pub(crate) fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>> {
-    let malformed = Error::Malformed { reason: "invalid WebP container" };
-    let (b"RIFF", Some(size), Some(b"WEBP")) =
-        (bytes.get(..4).unwrap_or_default(), bytes.get(4..8), bytes.get(8..12))
+    let four =
+        |b: &[u8], at: usize| -> Option<[u8; 4]> { b.get(at..at.checked_add(4)?)?.try_into().ok() };
+    let (Some(riff), Some(size), Some(webp)) = (four(bytes, 0), four(bytes, 4), four(bytes, 8))
     else {
-        return Err(malformed);
+        return Err(Error::Malformed { reason: "invalid WebP container" });
     };
-    let riff_len = u32::from_le_bytes([size[0], size[1], size[2], size[3]]);
+    if (&riff, &webp) != (b"RIFF", b"WEBP") {
+        return Err(Error::Malformed { reason: "invalid WebP container" });
+    }
+    let riff_len = u32::from_le_bytes(size);
     let end = usize::try_from(riff_len).unwrap_or(usize::MAX).saturating_add(8).min(bytes.len());
-    let mut rest = bytes.get(12..end).ok_or(Error::Truncated)?;
+    let mut rest = bytes.get(12..end.max(12)).unwrap_or_default();
     let mut out = Vec::new();
     while !rest.is_empty() {
-        let (Some(fourcc), Some(len)) = (rest.get(..4), rest.get(4..8)) else {
-            return Err(Error::Truncated);
+        // Trailing bytes too short for a chunk header are ignored, as decoders do.
+        let (Some(fourcc), Some(len)) = (four(rest, 0), four(rest, 4)) else {
+            break;
         };
-        let len = usize::try_from(u32::from_le_bytes([len[0], len[1], len[2], len[3]]))
-            .unwrap_or(usize::MAX);
-        let data = rest.get(8..8_usize.saturating_add(len)).ok_or(Error::Truncated)?;
-        out.push(Chunk { fourcc: [fourcc[0], fourcc[1], fourcc[2], fourcc[3]], data });
+        let len = usize::try_from(u32::from_le_bytes(len)).unwrap_or(usize::MAX);
+        // A chunk cut short keeps what is there, as decoders read it.
+        let data =
+            rest.get(8..8_usize.saturating_add(len)).or_else(|| rest.get(8..)).unwrap_or_default();
+        out.push(Chunk { fourcc, data });
         let padded = 8_usize.saturating_add(len).saturating_add(len & 1);
         rest = rest.get(padded..).unwrap_or_default();
     }
@@ -40,13 +46,13 @@ pub(crate) fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>> {
 }
 
 /// Appends one chunk, padded to an even length.
-fn push_chunk(out: &mut Vec<u8>, fourcc: &[u8; 4], data: &[u8]) -> Result<()> {
+fn push_chunk(out: &mut Vec<u8>, fourcc: [u8; 4], data: &[u8]) -> Result<()> {
     let len = u32::try_from(data.len())
         .map_err(|_| Error::Unrepresentable { reason: "WebP chunks are limited to 4 GiB" })?;
-    out.extend_from_slice(fourcc);
+    out.extend_from_slice(&fourcc);
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(data);
-    if data.len() % 2 == 1 {
+    if !data.len().is_multiple_of(2) {
         out.push(0);
     }
     Ok(())
@@ -104,26 +110,26 @@ pub(crate) fn write(
         let [w0, w1, w2, _] = width.saturating_sub(1).to_le_bytes();
         let [h0, h1, h2, _] = height.saturating_sub(1).to_le_bytes();
         vp8x[4..].copy_from_slice(&[w0, w1, w2, h0, h1, h2]);
-        push_chunk(&mut body, b"VP8X", &vp8x)?;
+        push_chunk(&mut body, *b"VP8X", &vp8x)?;
         if let Some(icc) = extras.icc {
-            push_chunk(&mut body, b"ICCP", icc)?;
+            push_chunk(&mut body, *b"ICCP", icc)?;
         }
     }
     match bitstream {
-        Bitstream::Lossless(vp8l) => push_chunk(&mut body, b"VP8L", vp8l)?,
+        Bitstream::Lossless(vp8l) => push_chunk(&mut body, *b"VP8L", vp8l)?,
         Bitstream::Lossy { vp8, alpha } => {
             if let Some(alpha) = alpha {
-                push_chunk(&mut body, b"ALPH", alpha)?;
+                push_chunk(&mut body, *b"ALPH", alpha)?;
             }
-            push_chunk(&mut body, b"VP8 ", vp8)?;
+            push_chunk(&mut body, *b"VP8 ", vp8)?;
         }
     }
     if extended {
         if let Some(exif) = extras.exif {
-            push_chunk(&mut body, b"EXIF", exif)?;
+            push_chunk(&mut body, *b"EXIF", exif)?;
         }
         if let Some(xmp) = extras.xmp {
-            push_chunk(&mut body, b"XMP ", xmp)?;
+            push_chunk(&mut body, *b"XMP ", xmp)?;
         }
     }
     let len = u32::try_from(body.len())
@@ -172,7 +178,9 @@ mod tests {
     #[test]
     fn rejects_damaged_containers() {
         assert!(chunks(b"RIFF").is_err());
-        assert!(chunks(b"RIFF\x10\0\0\0WEBPVP8L\xff\0\0\0").is_err());
+        assert_eq!(chunks(b"RIFF\x10\0\0\0WEBPVP8"), Ok(vec![]));
+        let cut = chunks(b"RIFF\x10\0\0\0WEBPVP8L\xff\0\0\0ab").unwrap();
+        assert_eq!(cut[0].data, b"ab");
         assert!(chunks(b"RIFX\0\0\0\0WEBP").is_err());
     }
 }

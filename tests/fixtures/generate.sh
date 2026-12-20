@@ -88,5 +88,15 @@ fixture jpeg-420.jpg yuvj420p source-35x21.rgba -q:v 2
 fixture jpeg-422.jpg yuvj422p source-35x21.rgba -q:v 2
 fixture jpeg-444.jpg yuvj444p source-35x21.rgba -q:v 2
 
+# WebP through libwebp: lossless (exact), lossy with and without alpha (the
+# gradients again, then with an alpha ramp). ffmpeg upsamples lossy chroma by
+# repeating it where libwebp and browsers interpolate ("fancy upsampling");
+# the test allows for it.
+fixture webp-lossless.webp bgra source-7x5.rgba -c:v libwebp -lossless 1
+fixture webp-lossless-wide.webp bgra source-300x3.rgba -c:v libwebp -lossless 1
+fixture webp-lossy.webp yuv420p source-35x21.rgba -c:v libwebp -quality 90
+ff -f lavfi -i "gradients=s=35x21:d=1:c0=0x1d4ed8:c1=0xf97316:c2=0x22c55e:seed=3,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255-X*7'" -frames:v 1 -f rawvideo source-35x21.rgba
+fixture webp-lossy-alpha.webp yuva420p source-35x21.rgba -c:v libwebp -quality 90
+
 rm source-*.rgba
 echo "fixtures regenerated"

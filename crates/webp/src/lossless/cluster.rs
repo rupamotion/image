@@ -7,7 +7,13 @@
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "tile and cluster indexes stay below their counts"
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::type_complexity,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    reason = "style lints relaxed for dense codec arithmetic; tile and cluster indexes stay below their counts"
 )]
 
 use super::codes::{Histogram, Meta, Symbol};
@@ -119,20 +125,17 @@ pub(crate) fn cluster(
         }
         let h = &tiles[t];
         let cost = h.cost();
-        match bins[key] {
-            Some(c) => {
-                let merged = clusters[c].histogram.merged_cost(h);
-                if merged < clusters[c].cost + cost {
-                    clusters[c].histogram.merge(h);
-                    clusters[c].cost = merged;
-                } else {
-                    clusters.push(Cluster { histogram: h.clone(), cost });
-                }
-            }
-            None => {
-                bins[key] = Some(clusters.len());
+        if let Some(c) = bins[key] {
+            let merged = clusters[c].histogram.merged_cost(h);
+            if merged < clusters[c].cost + cost {
+                clusters[c].histogram.merge(h);
+                clusters[c].cost = merged;
+            } else {
                 clusters.push(Cluster { histogram: h.clone(), cost });
             }
+        } else {
+            bins[key] = Some(clusters.len());
+            clusters.push(Cluster { histogram: h.clone(), cost });
         }
     }
 

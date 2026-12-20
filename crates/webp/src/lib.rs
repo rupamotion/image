@@ -47,9 +47,7 @@ fn to_argb(image: &Image) -> Result<Vec<u32>> {
     let mut argb = Vec::new();
     argb.try_reserve_exact(rgba.data().len() / 4).map_err(|_| Error::OutOfMemory)?;
     argb.extend(
-        rgba.data()
-            .chunks_exact(4)
-            .map(|p| u32::from_be_bytes([p.get(3).copied().unwrap_or(255), p[0], p[1], p[2]])),
+        rgba.data().as_chunks::<4>().0.iter().map(|&[r, g, b, a]| u32::from_be_bytes([a, r, g, b])),
     );
     Ok(argb)
 }
@@ -72,13 +70,13 @@ pub(crate) fn to_usize(value: u32) -> usize {
 /// pixels), [`Error::OutOfMemory`], or [`Error::Internal`] if the self-check
 /// fails.
 pub fn encode(image: &Image, options: &Options) -> Result<Vec<u8>> {
-    encode_parts(image, options, riff::Extras::default())
+    encode_parts(image, *options, riff::Extras::default())
 }
 
 /// [`encode`] with a color profile and metadata to store.
 pub(crate) fn encode_parts(
     image: &Image,
-    options: &Options,
+    options: Options,
     extras: riff::Extras<'_>,
 ) -> Result<Vec<u8>> {
     let (width, height) = (image.width(), image.height());
@@ -139,7 +137,12 @@ impl Encoder for WebP {
 }
 
 #[cfg(test)]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
 mod tests {
     use super::{Options, decode, encode};
     use rupamotion_image_core::{Effort, Image, Limits, PixelFormat};
@@ -215,6 +218,7 @@ mod tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
 mod lossy_tests {
     use super::tests::{image, photo};
     use super::{Options, decode, encode};

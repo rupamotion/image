@@ -45,6 +45,7 @@ fn extension(format: Format, encoded: &[u8]) -> &'static str {
         (Format::Bmp, _) => "bmp",
         (Format::Qoi, _) => "qoi",
         (Format::Png, _) => "png",
+        (Format::WebP, _) => "webp",
         _ => "tga",
     }
 }
@@ -76,7 +77,9 @@ fn ffmpeg_reads_our_files_exactly() {
     for (pixel_format, width, height) in cases {
         let source = image(pixel_format, width, height);
         let expected = source.to_pixel_format(PixelFormat::Rgba8, &Limits::default()).unwrap();
-        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png] {
+        for format in
+            [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga, Format::Png, Format::WebP]
+        {
             let encoded = encode(&source, format).unwrap();
             let path = dir
                 .join(format!("{pixel_format:?}-{width}x{height}.{}", extension(format, &encoded)));
@@ -194,6 +197,39 @@ fn ffmpeg_reads_our_jpegs() {
         // so decodes of color images differ a little; gray ones should not.
         let floor = if pixel_format == PixelFormat::Gray8 { 50.0 } else { 35.0 };
         if theirs.len() != ours.data().len() || psnr(&theirs, ours.data()) < floor {
+            failures.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "ffmpeg decodes these differently: {failures:?}");
+}
+
+#[test]
+#[ignore = "needs ffmpeg"]
+fn ffmpeg_reads_our_lossy_webp() {
+    let dir = std::env::temp_dir().join(format!("rupa-image-webp-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut failures = Vec::new();
+    for (pixel_format, width, height) in [
+        (PixelFormat::Rgb8, 301, 37),
+        (PixelFormat::Rgba8, 23, 19),
+        (PixelFormat::Gray8, 33, 17),
+        (PixelFormat::Rgb8, 64, 48),
+    ] {
+        let source = smooth(pixel_format, width, height);
+        let mut options = rupamotion_image::EncodeOptions::default();
+        options.quality = Some(90);
+        let webp = rupamotion_image::encode_with(&source, Format::WebP, &options).unwrap();
+        let path = dir.join(format!("{pixel_format:?}-{width}x{height}.webp"));
+        fs::write(&path, &webp).unwrap();
+        let ours = decode(&webp, &Limits::default())
+            .unwrap()
+            .to_pixel_format(PixelFormat::Rgba8, &Limits::default())
+            .unwrap();
+        let theirs = ffmpeg_rgba(&path, false);
+        // ffmpeg repeats chroma where WebP decoders interpolate it, so color
+        // decodes differ a little.
+        if theirs.len() != ours.data().len() || psnr(&theirs, ours.data()) < 35.0 {
             failures.push(path.file_name().unwrap().to_string_lossy().into_owned());
         }
     }

@@ -78,10 +78,10 @@ test("each body has at least 200 words and a How it works section", () => {
   }
 });
 
-test("WebP, GIF and AVIF appear only where they are said to be not supported", () => {
+test("GIF and AVIF appear only where they are said to be not supported", () => {
   for (const p of pages()) {
     for (const sentence of p.text.split(/[.!?\n]+/)) {
-      if (/\b(WebP|GIF|AVIF)\b/i.test(sentence)) {
+      if (/\b(GIF|AVIF)\b/i.test(sentence)) {
         assert.match(sentence, /\bnot\b/i, `${p.slug}: "${sentence.trim()}"`);
       }
     }

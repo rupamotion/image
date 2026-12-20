@@ -11,7 +11,7 @@ pub(crate) fn plane(image: &Image) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     let rgba = image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)?;
-    Ok(Some(rgba.data().chunks_exact(4).map(|p| p.get(3).copied().unwrap_or(255)).collect()))
+    Ok(Some(rgba.data().as_chunks::<4>().0.iter().map(|&[_, _, _, a]| a).collect()))
 }
 
 /// An `ALPH` payload for `alpha`: no filtering or preprocessing, lossless

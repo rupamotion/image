@@ -8,8 +8,8 @@ use rupamotion_image_core::{Error, Limits, Result};
 use crate::riff::{self, Bitstream, Chunk, Extras};
 use crate::{Options, alpha, decode, encode_parts, to_usize};
 
-fn find<'a>(chunks: &[Chunk<'a>], fourcc: &[u8; 4]) -> Option<&'a [u8]> {
-    chunks.iter().find(|c| &c.fourcc == fourcc).map(|c| c.data)
+fn find<'a>(chunks: &[Chunk<'a>], fourcc: [u8; 4]) -> Option<&'a [u8]> {
+    chunks.iter().find(|c| c.fourcc == fourcc).map(|c| c.data)
 }
 
 /// Makes a WebP file smaller. Lossless files are encoded again and must
@@ -32,23 +32,25 @@ pub fn optimize(
     }
     let image = decode(bytes, limits)?;
     let extras = Extras {
-        icc: find(&chunks, b"ICCP"),
-        exif: find(&chunks, b"EXIF").filter(|_| keep_metadata),
-        xmp: find(&chunks, b"XMP ").filter(|_| keep_metadata),
+        icc: find(&chunks, *b"ICCP"),
+        exif: find(&chunks, *b"EXIF").filter(|_| keep_metadata),
+        xmp: find(&chunks, *b"XMP ").filter(|_| keep_metadata),
     };
     let (width, height) = (image.width(), image.height());
     let mut candidates: Vec<Vec<u8>> = Vec::new();
-    if find(&chunks, b"VP8L").is_some() {
-        // Lossless: the same pixels, coded again.
+    let has = |fourcc| find(&chunks, fourcc).is_some();
+    if has(*b"VP8L") || !has(*b"VP8 ") {
+        // Lossless, or a container too damaged to tell (the decoder still read
+        // it): the same pixels, coded again.
         let lossless = Options { quality: None, effort: options.effort };
-        candidates.push(encode_parts(&image, &lossless, extras)?);
-    } else if let Some(vp8) = find(&chunks, b"VP8 ") {
+        candidates.push(encode_parts(&image, lossless, extras)?);
+    } else if let Some(vp8) = find(&chunks, *b"VP8 ") {
         // Lossy: the same VP8 data in a leaner container, with the alpha
         // plane coded again losslessly where that is smaller.
         // An alpha plane that is opaque everywhere is dropped.
         let plane = alpha::plane(&image)?;
         let new_alpha = plane.as_deref().map(|p| alpha::encode(p, to_usize(width), options.effort));
-        let alpha = match (find(&chunks, b"ALPH"), new_alpha.as_deref()) {
+        let alpha = match (find(&chunks, *b"ALPH"), new_alpha.as_deref()) {
             (Some(old), Some(new)) if old.len() <= new.len() => Some(old),
             (_, new) => new,
         };
@@ -57,11 +59,9 @@ pub fn optimize(
         if decode(&rewrapped, &Limits::UNLIMITED).is_ok_and(|back| back.same_pixels(&image)) {
             candidates.push(rewrapped);
         }
-    } else {
-        return Err(Error::Malformed { reason: "WebP file without image data" });
     }
     if options.quality.is_some() {
-        candidates.push(encode_parts(&image, options, extras)?);
+        candidates.push(encode_parts(&image, *options, extras)?);
     }
     let best = candidates.into_iter().min_by_key(Vec::len);
     Ok(match best {
