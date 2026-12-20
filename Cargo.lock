@@ -192,12 +192,17 @@ name = "rupamotion-image-jpeg"
 version = "0.0.0"
 dependencies = [
  "rupamotion-image-core",
+ "rupamotion-image-metrics",
+ "rupamotion-image-png",
  "zune-jpeg",
 ]
 
 [[package]]
 name = "rupamotion-image-metrics"
 version = "0.0.0"
+dependencies = [
+ "rupamotion-image-core",
+]
 
 [[package]]
 name = "rupamotion-image-png"

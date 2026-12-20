@@ -8,13 +8,16 @@ use crate::huffman::{Table, optimal};
 use crate::markers::{Metadata, upright_exif, write_exif, write_icc, write_segment};
 use crate::progressive::{COLOR_SCRIPTS, Component, GRAY_SCRIPTS, Scan, code_scan};
 use crate::quant;
+use crate::trellis::{self, Rates};
 
 /// JPEG encoding settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Options {
-    /// Quality from 1 to 100, as in most JPEG tools: 80 looks the same as the
-    /// original to most people at a fraction of the size; 0 counts as 1.
+    /// Quality from 1 to 100 (0 counts as 1): each number gives about the
+    /// visual quality (mean SSIM on photographs) mozjpeg gives at the same
+    /// number, in a smaller file. 80 looks the same as the original to most
+    /// people at a fraction of the size.
     pub quality: u8,
     /// How hard to search for a small file: `Fast` writes a baseline file;
     /// higher efforts also try progressive scans and keep the smallest.
@@ -38,7 +41,8 @@ impl Default for Options {
 /// Quality when none is given.
 pub const DEFAULT_QUALITY: u8 = 80;
 
-/// Encodes an image as a JPEG, progressive where that is smaller. Gray images are stored with one
+/// Encodes an image as a JPEG, with trellis quantization and progressive
+/// scans where they are smaller. Gray images are stored with one
 /// component; color is stored as YCbCr with chroma at half resolution in both
 /// directions (4:2:0). JPEG has no transparency: transparent pixels are shown
 /// over white. Samples deeper than 8 bits are rounded to 8.
@@ -51,8 +55,29 @@ pub fn encode(image: &Image, options: &Options) -> Result<Vec<u8>> {
     encode_with(image, *options, &Metadata::default())
 }
 
+/// Encodes at an internal quality, bypassing the quality map (calibration).
+#[cfg(test)]
+pub(crate) fn encode_internal(image: &Image, quality: u8) -> Result<Vec<u8>> {
+    encode_tables(
+        image,
+        Options::with_quality(quality),
+        &Metadata::default(),
+        quant::raw_tables(quality),
+    )
+}
+
 /// Encodes with the color profile and, if present, the metadata of `metadata`.
 pub(crate) fn encode_with(image: &Image, options: Options, metadata: &Metadata) -> Result<Vec<u8>> {
+    encode_tables(image, options, metadata, quant::tables(options.quality))
+}
+
+/// Encodes with the quantization tables `tables`.
+fn encode_tables(
+    image: &Image,
+    options: Options,
+    metadata: &Metadata,
+    tables: [[u16; 64]; 2],
+) -> Result<Vec<u8>> {
     let width = u16::try_from(image.width()).map_err(|_| Error::Unrepresentable {
         reason: "JPEG images are at most 65 535 pixels wide",
     })?;
@@ -60,11 +85,11 @@ pub(crate) fn encode_with(image: &Image, options: Options, metadata: &Metadata) 
         reason: "JPEG images are at most 65 535 pixels high",
     })?;
     let planes = planes(image)?;
-    let tables = quant::tables(options.quality);
     let dct = Dct::new();
-    let blocks: Vec<Vec<[i16; 64]>> =
-        planes.iter().map(|plane| plane.blocks(&dct, pick(&tables, plane.chroma))).collect();
+    let coefficients: Vec<Vec<[f32; 64]>> =
+        planes.iter().map(|plane| plane.coefficients(&dct)).collect();
     let order = scan_order(&planes);
+    let blocks = quantize(&planes, &coefficients, &tables, &order, options.effort);
 
     let mut header = Vec::new();
     header.extend_from_slice(&[0xFF, 0xD8]);
@@ -213,8 +238,9 @@ struct Plane {
 }
 
 impl Plane {
-    /// The component's quantized blocks in zigzag order, row by row.
-    fn blocks(&self, dct: &Dct, table: &[u16; 64]) -> Vec<[i16; 64]> {
+    /// The component's DCT coefficients in natural order, block by block,
+    /// row by row.
+    fn coefficients(&self, dct: &Dct) -> Vec<[f32; 64]> {
         let mut blocks = Vec::with_capacity(self.blocks_across.saturating_mul(self.blocks_down));
         for by in 0..self.blocks_down {
             for bx in 0..self.blocks_across {
@@ -225,23 +251,82 @@ impl Plane {
                     let y = (by * 8 + i / 8).min(self.height.saturating_sub(1));
                     *sample = self.samples.get(y * self.width + x).copied().unwrap_or(0.0);
                 }
-                let coefficients = dct.forward(&block);
-                let mut quantized = [0_i16; 64];
-                for (slot, &natural) in quantized.iter_mut().zip(&ZIGZAG) {
-                    let q = f32::from(table.get(natural).copied().unwrap_or(1));
-                    let value = coefficients.get(natural).copied().unwrap_or(0.0) / q;
-                    // DC differences must fit 11 bits and AC values 10 (8-bit baseline).
-                    let limit = if natural == 0 { 2047.0 } else { 1023.0 };
-                    #[allow(clippy::cast_possible_truncation, reason = "clamped to ±2047")]
-                    let rounded = value.round().clamp(-limit, limit) as i16;
-                    *slot = rounded;
-                }
-                blocks.push(quantized);
+                blocks.push(dct.forward(&block));
             }
         }
         blocks
     }
 }
+
+/// Coefficients rounded to the nearest step of `table`, in zigzag order.
+fn round(coefficients: &[f32; 64], table: &[u16; 64]) -> [i16; 64] {
+    let mut quantized = [0_i16; 64];
+    for (slot, &natural) in quantized.iter_mut().zip(&ZIGZAG) {
+        let q = f32::from(table.get(natural).copied().unwrap_or(1));
+        let value = coefficients.get(natural).copied().unwrap_or(0.0) / q;
+        // DC differences must fit 11 bits and AC values 10 (8-bit baseline).
+        let limit = if natural == 0 { 2047.0 } else { 1023.0 };
+        #[allow(clippy::cast_possible_truncation, reason = "clamped to ±2047")]
+        let rounded = value.round().clamp(-limit, limit) as i16;
+        *slot = rounded;
+    }
+    quantized
+}
+
+/// Quantized blocks of every plane: rounded at `Fast` effort, otherwise
+/// chosen by the trellis, twice, each time with the symbol statistics of the
+/// blocks before.
+fn quantize(
+    planes: &[Plane],
+    coefficients: &[Vec<[f32; 64]>],
+    tables: &[[u16; 64]; 2],
+    order: &[(usize, usize)],
+    effort: Effort,
+) -> Vec<Vec<[i16; 64]>> {
+    let mut blocks: Vec<Vec<[i16; 64]>> = planes
+        .iter()
+        .zip(coefficients)
+        .map(|(plane, c)| c.iter().map(|b| round(b, pick(tables, plane.chroma))).collect())
+        .collect();
+    if effort == Effort::Fast {
+        return blocks;
+    }
+    let lambda = TRELLIS_LAMBDA;
+    for _ in 0..TRELLIS_PASSES {
+        // AC statistics per table, as the scan codes them.
+        let mut freqs = [[[0_u32; 256]; 2]; 2];
+        let mut previous = vec![0_i16; planes.len()];
+        for &(component, at) in order {
+            let (Some(plane), Some(block), Some(last)) = (
+                planes.get(component),
+                blocks.get(component).and_then(|b| b.get(at)),
+                previous.get_mut(component),
+            ) else {
+                continue;
+            };
+            let [luma, chroma] = &mut freqs;
+            let [dc, ac] = if plane.chroma { chroma } else { luma };
+            count(block, *last, dc, ac);
+            *last = block[0];
+        }
+        let rates = [Rates::from_counts(&freqs[0][1]), Rates::from_counts(&freqs[1][1])];
+        for ((plane, coefficients), blocks) in planes.iter().zip(coefficients).zip(&mut blocks) {
+            let table = pick(tables, plane.chroma);
+            let rates = pick(&rates, plane.chroma);
+            for (c, block) in coefficients.iter().zip(blocks.iter_mut()) {
+                trellis::quantize(c, table, rates, lambda, block);
+            }
+        }
+    }
+    blocks
+}
+
+/// Trellis passes: the second uses the statistics of the first's choices.
+const TRELLIS_PASSES: usize = 2;
+
+/// The trellis's rate weight, in squared quantization steps per bit: tuned
+/// with the tables (see `quant.rs`).
+const TRELLIS_LAMBDA: f32 = 0.055;
 
 /// The image as color components ready for the transform: one gray
 /// component, or Y, Cb and Cr with Cb and Cr at half resolution.
@@ -423,8 +508,7 @@ fn write_scan_header(out: &mut Vec<u8>, planes: &[Plane]) -> Result<()> {
 #[allow(clippy::cast_possible_truncation, clippy::unwrap_used, reason = "test data")]
 mod tests {
     use super::{
-        COLOR_SCRIPTS, Component, Dct, GRAY_SCRIPTS, baseline, pick, planes, progressive,
-        scan_order,
+        COLOR_SCRIPTS, Component, Dct, GRAY_SCRIPTS, baseline, planes, progressive, scan_order,
     };
     use crate::decode::decode;
     use crate::quant;
@@ -435,9 +519,16 @@ mod tests {
         let planes = planes(image).unwrap();
         let tables = quant::tables(quality);
         let dct = Dct::new();
-        let blocks: Vec<Vec<[i16; 64]>> =
-            planes.iter().map(|p| p.blocks(&dct, pick(&tables, p.chroma))).collect();
         let order = scan_order(&planes);
+        let coefficients: Vec<Vec<[f32; 64]>> =
+            planes.iter().map(|p| p.coefficients(&dct)).collect();
+        let blocks = super::quantize(
+            &planes,
+            &coefficients,
+            &tables,
+            &order,
+            rupamotion_image_core::Effort::Default,
+        );
         let (w, h) = (image.width() as u16, image.height() as u16);
         let mut header = vec![0xFF, 0xD8];
         super::write_quantization(&mut header, &tables[..planes.len().min(2)]).unwrap();

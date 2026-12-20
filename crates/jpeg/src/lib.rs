@@ -1,8 +1,9 @@
 //! JPEG encoder, with decoding through the well-tested `zune-jpeg` crate.
 //!
 //! Everything that decides output size and quality is written in-house: the
-//! color transform and chroma subsampling, the DCT, quantization, Huffman
-//! tables made for each image, and progressive scans where they are smaller.
+//! color transform and chroma subsampling, the DCT, quantization tables of
+//! our own with trellis quantization, Huffman tables made for each image, and
+//! progressive scans where they are smaller.
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -18,6 +19,9 @@ mod markers;
 mod optimize;
 mod progressive;
 mod quant;
+mod trellis;
+#[cfg(test)]
+mod tuning;
 
 pub use decode::decode;
 pub use encode::{DEFAULT_QUALITY, Options, encode};

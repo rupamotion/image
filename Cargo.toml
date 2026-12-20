@@ -19,6 +19,7 @@ rupamotion-image-jpeg = { path = "crates/jpeg", version = "0.0.0" }
 rupamotion-image-webp = { path = "crates/webp", version = "0.0.0" }
 rupamotion-image-gif = { path = "crates/gif", version = "0.0.0" }
 rupamotion-image-basic = { path = "crates/basic", version = "0.0.0" }
+rupamotion-image-metrics = { path = "crates/metrics", version = "0.0.0" }
 
 # External crates. Core crates must stay dependency-light: see "Key decisions" in docs/architecture.md.
 lexopt = "0.3"

@@ -67,26 +67,35 @@ Compares `rupa-image convert --to jpeg` with libjpeg-turbo (through Pillow, `opt
 ```sh
 pip install pillow                  # libjpeg-turbo
 npm install sharp --prefix /tmp/x   # mozjpeg, optional
-SHARP=/tmp/x/node_modules/sharp benches/jpeg.py
+SHARP=/tmp/x/node_modules/sharp benches/jpeg.py --full
 ```
 
-Every file is decoded with libjpeg-turbo, which places chroma as JFIF does, and compared with the original by SSIM (ffmpeg, all planes, mean over the photographs). libjpeg-turbo uses the same quantization tables as rupa (T.81 Annex K, IJG scaling), so their rows compare at the same quality; mozjpeg uses other tables, so compare it at equal SSIM.
+Every file is decoded with libjpeg-turbo, which places chroma as JFIF does, and compared with the original by ffmpeg: SSIM and PSNR over R, G and B, and with `--full` VMAF (on luma, trained on what people see) and XPSNR (perceptually weighted, Y:U:V weighted 4:1:1). Each line is the total size of the 24 files and the mean score. The BD-rate is the mean size difference at equal score over the range both encoders cover: negative means rupa's files are smaller for the same quality.
 
 ### Results, 2026-12-20
 
-Pillow 13.0 (libjpeg-turbo), sharp 0.35.6 (mozjpeg). Total bytes for the 24 photographs (15 394 305 bytes of PNG), and mean SSIM.
+Pillow 13.0 (libjpeg-turbo), sharp 0.35.6 (mozjpeg), ffmpeg 9.0 with libvmaf. The 24 photographs are 15 394 305 bytes as PNG.
 
-| Quality | rupa default        | libjpeg-turbo       | mozjpeg             |
-| ------: | ------------------- | ------------------- | ------------------- |
-|      50 | 1 010 228 · 0.90552 | 1 020 207 · 0.90544 | 771 475 · 0.88506   |
-|      60 | 1 166 452 · 0.91698 | 1 174 845 · 0.91689 | 909 442 · 0.90080   |
-|      70 | 1 400 079 · 0.93039 | 1 406 820 · 0.93025 | 1 112 657 · 0.91830 |
-|      80 | 1 766 072 · 0.94568 | 1 774 627 · 0.94548 | 1 485 461 · 0.93846 |
-|      90 | 2 586 868 · 0.96567 | 2 603 444 · 0.96537 | 2 258 634 · 0.96144 |
+| Quality | rupa default                           | mozjpeg                            | libjpeg-turbo                        |
+| ------: | -------------------------------------- | ---------------------------------- | ------------------------------------ |
+|      50 | **765 952** · SSIM 0.8848 · VMAF 87.32 | 771 475 · SSIM 0.8851 · VMAF 87.44 | 1 020 207 · SSIM 0.9054 · VMAF 91.06 |
+|      60 | **889 438** · 0.9005 · 89.10           | 909 442 · 0.9008 · 89.39           | 1 174 845 · 0.9169 · 92.19           |
+|      70 | **1 072 257** · 0.9181 · 91.02         | 1 112 657 · 0.9183 · 91.19         | 1 406 820 · 0.9303 · 93.43           |
+|      80 | **1 387 457** · 0.9387 · 93.18         | 1 485 461 · 0.9385 · 93.21         | 1 774 627 · 0.9455 · 94.64           |
+|      90 | **2 016 916** · 0.9615 · 95.03         | 2 258 634 · 0.9614 · 95.07         | 2 603 444 · 0.9654 · 95.87           |
 
-At every quality rupa is about 0.5–1 % smaller than libjpeg-turbo and slightly closer to the original. Interpolated at rupa's SSIM, mozjpeg is about 4.5 % smaller at quality 50, 6 % at 60 and 2–3 % at 80. Progressive scans save 1.3 % (quality 60) to 4.6 % (quality 90) over rupa's own baseline files (`-e fast`).
+BD-rates of rupa:
 
-What is left: trellis quantization (choosing each coefficient for size as well as error, as mozjpeg does), quantization tables tuned with a perceptual metric, more scan scripts, and lossless optimization of existing JPEGs (new Huffman tables and progressive scans without decoding to pixels).
+| Against       |        SSIM |        PSNR |       VMAF |       XPSNR |
+| ------------- | ----------: | ----------: | ---------: | ----------: |
+| mozjpeg       |  **−4.9 %** | **−18.8 %** | **−3.1 %** | **−14.9 %** |
+| libjpeg-turbo | **−12.0 %** | **−24.5 %** |     +4.2 % | **−21.2 %** |
+
+rupa's quality numbers are calibrated to mozjpeg's: each gives about the same mean SSIM (the rows above agree to ±0.0003), so the same setting gives a smaller file, 0.7 % at quality 50 and 10.7 % at 90. libjpeg-turbo gives higher quality, and larger files, at the same number. Against mozjpeg rupa wins by all four measures. Against libjpeg-turbo it loses by VMAF, which favors libjpeg-turbo's Annex K tables (mozjpeg loses to them by VMAF too).
+
+How: quantization tables of our own, much flatter than Annex K, tuned on half of these photographs for SSIM and PSNR and checked on the other half (`crates/jpeg/src/tuning.rs`); trellis quantization; Huffman tables per image; and progressive scans, which save 1.3 % (quality 60) to 4.6 % (quality 90) over baseline files. Encoding takes about 140 ms per photograph at the default effort (mozjpeg through sharp: about 80 ms).
+
+What is left: winning at low quality by more than 1–2 %, keeping libjpeg-turbo's VMAF advantage in view, tuning on more than one set of photographs, and lossless optimization of existing JPEGs (new Huffman tables and progressive scans without decoding to pixels).
 
 ## Planned
 

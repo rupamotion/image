@@ -13,5 +13,10 @@ categories = ["multimedia::images"]
 rupamotion-image-core.workspace = true
 zune-jpeg.workspace = true
 
+[dev-dependencies]
+# For the tuning harness (an ignored test): reading photographs, scoring results.
+rupamotion-image-metrics.workspace = true
+rupamotion-image-png.workspace = true
+
 [lints]
 workspace = true
