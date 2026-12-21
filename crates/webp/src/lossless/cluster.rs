@@ -22,6 +22,11 @@ use super::codes::{Histogram, Meta, Symbol};
 const MAX_TILES: usize = 2600;
 /// Clusters left for the exhaustive pairwise merging.
 const GREEDY_CLUSTERS: usize = 48;
+/// The lighter weight of the estimated cost of codes' headers in that
+/// merging (measured on our corpus).
+const LIGHT_HEADER_WEIGHT: f64 = 0.6;
+/// Most rounds of remapping tiles to clusters and clusters to their tiles.
+const REMAP_ROUNDS: usize = 10;
 
 /// Tile size bits of at least `bits` that keep the tile count bounded.
 pub(crate) fn tile_bits(width: usize, height: usize, bits: u8) -> u8 {
@@ -37,44 +42,53 @@ struct Cluster {
     cost: f64,
 }
 
-/// Bits of each symbol under `h`'s statistics, for remapping tiles.
-fn bit_table(h: &Histogram) -> [Vec<f32>; 5] {
-    h.counts.each_ref().map(|counts| {
-        let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
-        let log_total = (total.max(1) as f64).log2();
-        counts
-            .iter()
-            .map(|&c| {
+/// Bits of each symbol under `h`'s statistics, for remapping tiles: the five
+/// alphabets one after another.
+fn bit_table(h: &Histogram) -> Vec<f32> {
+    h.counts
+        .iter()
+        .flat_map(|counts| {
+            let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+            let log_total = (total.max(1) as f64).log2();
+            counts.iter().map(move |&c| {
                 if c == 0 {
                     (log_total + 4.0) as f32
                 } else {
                     (log_total - f64::from(c).log2()) as f32
                 }
             })
-            .collect()
-    })
+        })
+        .collect()
 }
 
-fn cost_under(tile: &Histogram, table: &[Vec<f32>; 5]) -> f64 {
-    let mut total = 0.0;
-    for (counts, bits) in tile.counts.iter().zip(table) {
-        for (&c, &b) in counts.iter().zip(bits) {
+/// The symbols a tile uses, as positions in a [`bit_table`], and their counts.
+fn used_symbols(tile: &Histogram) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    for counts in &tile.counts {
+        for (i, &c) in counts.iter().enumerate() {
             if c > 0 {
-                total += f64::from(c) * f64::from(b);
+                out.push(((offset + i) as u32, c as f32));
             }
         }
+        offset += counts.len();
     }
-    total
+    out
 }
 
-/// Clusters the tiles of `bits` and returns the group of each tile.
+fn cost_under(used: &[(u32, f32)], table: &[f32]) -> f32 {
+    used.iter().map(|&(i, c)| c * table[i as usize]).sum()
+}
+
+/// Clusters the tiles of `bits`: the group of each tile, in one or two
+/// clusterings worth coding.
 pub(crate) fn cluster(
     symbols: &[Symbol],
     width: usize,
     height: usize,
     cache_bits: u8,
     bits: u8,
-) -> Meta {
+) -> Vec<Meta> {
     let tiles_w = width.div_ceil(1 << bits);
     let tiles_h = height.div_ceil(1 << bits);
     let mut tiles = vec![Histogram::new(cache_bits); tiles_w * tiles_h];
@@ -126,7 +140,7 @@ pub(crate) fn cluster(
         let h = &tiles[t];
         let cost = h.cost();
         if let Some(c) = bins[key] {
-            let merged = clusters[c].histogram.merged_cost(h);
+            let merged = clusters[c].histogram.merged_cost(h, 1.0);
             if merged < clusters[c].cost + cost {
                 clusters[c].histogram.merge(h);
                 clusters[c].cost = merged;
@@ -154,7 +168,7 @@ pub(crate) fn cluster(
                 continue;
             }
             let gain = clusters[a].cost + clusters[b].cost
-                - clusters[a].histogram.merged_cost(&clusters[b].histogram);
+                - clusters[a].histogram.merged_cost(&clusters[b].histogram, 1.0);
             if gain > 0.0 && best.is_none_or(|(g, _, _)| gain > g) {
                 best = Some((gain, a, b));
             }
@@ -167,19 +181,47 @@ pub(crate) fn cluster(
             None => misses += 1,
         }
     }
-    // Then the best pair at a time, while a merge saves bits.
+    // Then the best pair at a time, finished at two weights of the codes'
+    // headers: as estimated, and lighter, since more groups often pay than
+    // the estimate says (the more so as the remapping fits them to their
+    // tiles). Both are worth coding.
+    let histograms: Vec<Histogram> = clusters.into_iter().map(|c| c.histogram).collect();
+    let sparse: Vec<Vec<(u32, f32)>> = used.iter().map(|&t| used_symbols(&tiles[t])).collect();
+    let mut metas: Vec<Meta> = Vec::new();
+    for header in [1.0, LIGHT_HEADER_WEIGHT] {
+        let groups = finish(histograms.clone(), &tiles, &used, &sparse, cache_bits, header);
+        if metas.iter().all(|m| m.tiles != groups) {
+            metas.push(Meta { bits, tiles: groups });
+        }
+    }
+    metas
+}
+
+/// Merges the best pair of `clusters` at a time while a merge saves bits,
+/// with the codes' headers weighted by `header`; then remaps each tile to
+/// the cluster whose statistics code it best, and the clusters again from
+/// their tiles, while that changes anything. The group of each tile,
+/// numbered in order of first use.
+fn finish(
+    mut clusters: Vec<Histogram>,
+    tiles: &[Histogram],
+    used: &[usize],
+    sparse: &[Vec<(u32, f32)>],
+    cache_bits: u8,
+    header: f64,
+) -> Vec<u16> {
     let n = clusters.len();
-    let mut gains = vec![f64::NEG_INFINITY; n * n];
-    let gain_of = |c: &[Cluster], a: usize, b: usize| {
-        c[a].cost + c[b].cost - c[a].histogram.merged_cost(&c[b].histogram)
+    let mut costs: Vec<f64> = clusters.iter().map(|h| h.cost_with(header)).collect();
+    let gain_of = |c: &[Histogram], costs: &[f64], a: usize, b: usize| {
+        costs[a] + costs[b] - c[a].merged_cost(&c[b], header)
     };
+    let mut gains = vec![f64::NEG_INFINITY; n * n];
     for a in 0..n {
         for b in a + 1..n {
-            gains[a * n + b] = gain_of(&clusters, a, b);
+            gains[a * n + b] = gain_of(&clusters, &costs, a, b);
         }
     }
     let mut alive: Vec<bool> = vec![true; n];
-    let mut slots: Vec<usize> = (0..n).collect();
     loop {
         let mut best = (0.0, 0, 0);
         for a in 0..n {
@@ -196,37 +238,45 @@ pub(crate) fn cluster(
             break;
         }
         let (_, a, b) = best;
-        let (sa, sb) = (slots[a], slots[b]);
-        let other = std::mem::replace(&mut clusters[sb].histogram, Histogram::new(0));
-        clusters[sa].histogram.merge(&other);
-        clusters[sa].cost = clusters[sa].histogram.cost();
+        let other = std::mem::replace(&mut clusters[b], Histogram::new(0));
+        clusters[a].merge(&other);
+        costs[a] = clusters[a].cost_with(header);
         alive[b] = false;
-        let _ = &mut slots;
         for c in 0..n {
             if alive[c] && c != a {
                 let (lo, hi) = (c.min(a), c.max(a));
-                gains[lo * n + hi] = gain_of(&clusters, slots[lo], slots[hi]);
+                gains[lo * n + hi] = gain_of(&clusters, &costs, lo, hi);
             }
         }
     }
-    let final_clusters: Vec<Histogram> =
-        (0..n).filter(|&c| alive[c]).map(|c| clusters[slots[c]].histogram.clone()).collect();
+    let mut clusters: Vec<Histogram> =
+        clusters.into_iter().zip(alive).filter(|(_, a)| *a).map(|(h, _)| h).collect();
 
-    // Remap: each tile to the cluster whose statistics code it best.
-    let tables: Vec<[Vec<f32>; 5]> = final_clusters.iter().map(bit_table).collect();
     let mut groups = vec![0_u16; tiles.len()];
-    for &t in &used {
-        let mut best = (f64::INFINITY, 0);
-        for (c, table) in tables.iter().enumerate() {
-            let cost = cost_under(&tiles[t], table);
-            if cost < best.0 {
-                best = (cost, c);
+    for round in 0..REMAP_ROUNDS {
+        let tables: Vec<Vec<f32>> = clusters.iter().map(bit_table).collect();
+        let before = groups.clone();
+        for (k, &t) in used.iter().enumerate() {
+            let mut best = (f32::INFINITY, 0);
+            for (c, table) in tables.iter().enumerate() {
+                let cost = cost_under(&sparse[k], table);
+                if cost < best.0 {
+                    best = (cost, c);
+                }
             }
+            groups[t] = best.1 as u16;
         }
-        groups[t] = best.1 as u16;
+        if round + 1 == REMAP_ROUNDS || (round > 0 && groups == before) {
+            break;
+        }
+        let mut next = vec![Histogram::new(cache_bits); clusters.len()];
+        for &t in used {
+            next[usize::from(groups[t])].merge(&tiles[t]);
+        }
+        clusters = next.into_iter().filter(|h| h.counts[0].iter().any(|&c| c > 0)).collect();
     }
     // Number the groups in order of first use, dropping unused ones.
-    let mut renumber = vec![u16::MAX; final_clusters.len().max(1)];
+    let mut renumber = vec![u16::MAX; clusters.len().max(1)];
     let mut next = 0_u16;
     for g in &mut groups {
         let r = &mut renumber[usize::from(*g)];
@@ -236,7 +286,7 @@ pub(crate) fn cluster(
         }
         *g = *r;
     }
-    Meta { bits, tiles: groups }
+    groups
 }
 
 fn merge_into(clusters: &mut Vec<Cluster>, keep: usize, gone: usize) {

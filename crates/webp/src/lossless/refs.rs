@@ -19,7 +19,7 @@
 use rupamotion_image_core::Effort;
 
 use super::codes::{
-    DistanceCodes, Histogram, MAX_LENGTH, NUM_DISTANCE, NUM_LENGTH, NUM_LITERAL, Symbol,
+    DistanceCodes, Histogram, MAX_LENGTH, Meta, NUM_DISTANCE, NUM_LENGTH, NUM_LITERAL, Symbol,
     cache_size, prefix,
 };
 
@@ -144,6 +144,8 @@ fn find_matches(argb: &[u32], width: usize, chain: usize, codes: &DistanceCodes)
 /// Bits of each symbol, from the counts of an earlier parse.
 struct CostModel {
     alphabets: [Vec<f32>; 5],
+    /// Bits of a copy's length, by length.
+    lengths: Vec<f32>,
 }
 
 impl CostModel {
@@ -165,7 +167,13 @@ impl CostModel {
                 })
                 .collect()
         });
-        Self { alphabets }
+        let lengths = (0..=MAX_LENGTH)
+            .map(|len| {
+                let (p, extra, _) = prefix(len.max(1) as u32);
+                alphabets[0][NUM_LITERAL + p] + extra as f32
+            })
+            .collect();
+        Self { alphabets, lengths }
     }
 
     fn literal(&self, argb: u32) -> f32 {
@@ -180,8 +188,7 @@ impl CostModel {
     }
 
     fn length(&self, len: usize) -> f32 {
-        let (p, extra, _) = prefix(len as u32);
-        self.alphabets[0][NUM_LITERAL + p] + extra as f32
+        self.lengths[len]
     }
 
     fn distance(&self, code: u32) -> f32 {
@@ -217,6 +224,22 @@ fn with_cache(symbols: &[Symbol], argb: &[u32], hits: &[u16]) -> Vec<Symbol> {
         .map(|&s| {
             let out = match s {
                 Symbol::Literal(_) if hits[pos] != u16::MAX => Symbol::Cache(hits[pos]),
+                Symbol::Cache(_) => Symbol::Literal(argb[pos]),
+                other => other,
+            };
+            pos += s.pixels();
+            out
+        })
+        .collect()
+}
+
+/// Symbols with every cache hit written as the literal it stands for.
+fn without_cache(symbols: &[Symbol], argb: &[u32]) -> Vec<Symbol> {
+    let mut pos = 0;
+    symbols
+        .iter()
+        .map(|&s| {
+            let out = match s {
                 Symbol::Cache(_) => Symbol::Literal(argb[pos]),
                 other => other,
             };
@@ -285,7 +308,8 @@ fn length_steps() -> Vec<u16> {
     steps
 }
 
-/// The cheapest parse under `model`: a shortest path over every pixel,
+/// The cheapest parse under `models` (the one of each pixel given by `group`):
+/// a shortest path over every pixel,
 /// trying a literal (or cache hit) and copies from the longest match, the
 /// pixel to the left and the pixel above.
 fn shortest_path(
@@ -294,7 +318,8 @@ fn shortest_path(
     matches: &Matches,
     runs: [&[u16]; 2],
     hits: &[u16],
-    model: &CostModel,
+    models: &[CostModel],
+    group: &dyn Fn(usize) -> usize,
     codes: &DistanceCodes,
     steps: &[u16],
 ) -> Vec<Symbol> {
@@ -303,8 +328,11 @@ fn shortest_path(
     // How each position is reached: copy length (0 for one pixel) and distance.
     let mut how = vec![(0_u16, 0_u32); n + 1];
     cost[0] = 0.0;
-    let dist_cost: [f32; 2] = [model.distance(codes.code(1)), model.distance(codes.code(width))];
+    let dist_costs: Vec<[f32; 2]> =
+        models.iter().map(|m| [m.distance(codes.code(1)), m.distance(codes.code(width))]).collect();
     for i in 0..n {
+        let g = group(i);
+        let (model, dist_cost) = (&models[g], dist_costs[g]);
         let base = cost[i];
         let mut single = model.literal(argb[i]);
         if hits[i] != u16::MAX {
@@ -352,6 +380,7 @@ fn shortest_path(
         let (len, d) = how[j];
         if len == 0 {
             let i = j - 1;
+            let model = &models[group(i)];
             let literal = model.literal(argb[i]);
             if hits[i] != u16::MAX && model.cache(usize::from(hits[i])) < literal {
                 reversed.push(Symbol::Cache(hits[i]));
@@ -368,58 +397,178 @@ fn shortest_path(
     reversed
 }
 
-/// A parse of the main image and the color cache size it uses.
+/// A parse of the main image, the color cache size it uses, and its cost
+/// estimated with one group of codes.
 pub(crate) struct Parse {
     pub(crate) symbols: Vec<Symbol>,
     pub(crate) cache_bits: u8,
+    cost: f64,
 }
 
-/// Parses the main image: matches, cache size, then rounds of shortest paths,
-/// each under the costs of the previous round's symbols.
-pub(crate) fn parse(argb: &[u32], width: usize, effort: Effort) -> Parse {
-    let codes = DistanceCodes::new(width);
-    let (chain, rounds) = match effort {
-        Effort::Fast => (16, 0),
-        Effort::Max => (512, 3),
-        _ => (128, 2),
-    };
-    let matches = find_matches(argb, width, chain, &codes);
-    let greedy_symbols = greedy(argb, &matches, &codes, 3);
-    let cache_bits = best_cache_bits(&greedy_symbols, argb, MAX_CACHE_BITS);
-    let hits = cache_hits(argb, cache_bits);
-    let mut symbols = with_cache(&greedy_symbols, argb, &hits);
-    if rounds == 0 {
-        return Parse { symbols, cache_bits };
-    }
-    let runs_left = runs_at(argb, 1);
-    let runs_up = if width < argb.len() { runs_at(argb, width) } else { vec![0; argb.len()] };
-    let steps = length_steps();
-    let mut best_cost = histogram(&symbols, cache_bits).cost();
-    for _ in 0..rounds {
-        let model = CostModel::new(&histogram(&symbols, cache_bits));
-        let next = shortest_path(
-            argb,
-            width,
-            &matches,
-            [&runs_left, &runs_up],
-            &hits,
-            &model,
-            &codes,
-            &steps,
-        );
-        let cost = histogram(&next, cache_bits).cost();
-        if cost >= best_cost {
-            break;
+/// A parse that copies only runs of the pixel to the left or above, where at
+/// least 3 long: for images where long-distance copies mislead the cost
+/// model (noise, dithering), as libwebp's RLE parse.
+fn runs_only(argb: &[u32], width: usize, runs: [&[u16]; 2], codes: &DistanceCodes) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    let mut i = 0;
+    while i < argb.len() {
+        let (left, up) = (usize::from(runs[0][i]), usize::from(runs[1][i]));
+        let (len, d) = if up > left && width < argb.len() { (up, width) } else { (left, 1) };
+        if len >= 3 {
+            symbols.push(Symbol::Copy { len: len as u16, code: codes.code(d) });
+            i += len;
+        } else {
+            symbols.push(Symbol::Literal(argb[i]));
+            i += 1;
         }
-        best_cost = cost;
-        symbols = next;
     }
-    Parse { symbols, cache_bits }
+    symbols
+}
+
+/// What parsing an image needs, found once: the pixels, matches, runs and
+/// distance codes.
+pub(crate) struct Parser {
+    argb: Vec<u32>,
+    width: usize,
+    rounds: usize,
+    codes: DistanceCodes,
+    matches: Matches,
+    runs_left: Vec<u16>,
+    runs_up: Vec<u16>,
+    steps: Vec<u16>,
+}
+
+impl Parser {
+    pub(crate) fn new(argb: Vec<u32>, width: usize, effort: Effort) -> Self {
+        let codes = DistanceCodes::new(width);
+        let (chain, rounds) = match effort {
+            Effort::Fast => (16, 0),
+            Effort::Max => (512, 3),
+            _ => (128, 2),
+        };
+        let matches = find_matches(&argb, width, chain, &codes);
+        let (runs_left, runs_up) = if rounds == 0 {
+            (Vec::new(), Vec::new())
+        } else {
+            let up = if width < argb.len() { runs_at(&argb, width) } else { vec![0; argb.len()] };
+            (runs_at(&argb, 1), up)
+        };
+        Self { argb, width, rounds, codes, matches, runs_left, runs_up, steps: length_steps() }
+    }
+
+    /// The pixels being parsed.
+    pub(crate) fn pixels(&self) -> &[u32] {
+        &self.argb
+    }
+
+    pub(crate) const fn width(&self) -> usize {
+        self.width
+    }
+
+    fn shortest_path(
+        &self,
+        hits: &[u16],
+        models: &[CostModel],
+        group: &dyn Fn(usize) -> usize,
+    ) -> Vec<Symbol> {
+        shortest_path(
+            &self.argb,
+            self.width,
+            &self.matches,
+            [&self.runs_left, &self.runs_up],
+            hits,
+            models,
+            group,
+            &self.codes,
+            &self.steps,
+        )
+    }
+
+    /// Rounds of shortest paths from `start`, each under the costs of the
+    /// previous round's symbols, with a cache of `cache_bits`.
+    fn improve(&self, start: &[Symbol], cache_bits: u8) -> Parse {
+        let hits = cache_hits(&self.argb, cache_bits);
+        let mut symbols = with_cache(start, &self.argb, &hits);
+        let mut cost = histogram(&symbols, cache_bits).cost();
+        for _ in 0..self.rounds {
+            let model = CostModel::new(&histogram(&symbols, cache_bits));
+            let next = self.shortest_path(&hits, &[model], &|_| 0);
+            let next_cost = histogram(&next, cache_bits).cost();
+            if next_cost >= cost {
+                break;
+            }
+            cost = next_cost;
+            symbols = next;
+        }
+        Parse { symbols, cache_bits, cost }
+    }
+
+    /// The parse of the main image: from a greedy parse, with the cache size
+    /// that suits it, then rounds of shortest paths.
+    pub(crate) fn parse(&self) -> Parse {
+        let greedy_symbols = greedy(&self.argb, &self.matches, &self.codes, 3);
+        let cache_bits = best_cache_bits(&greedy_symbols, &self.argb, MAX_CACHE_BITS);
+        if self.rounds == 0 {
+            let hits = cache_hits(&self.argb, cache_bits);
+            let symbols = with_cache(&greedy_symbols, &self.argb, &hits);
+            return Parse { symbols, cache_bits, cost: 0.0 };
+        }
+        self.improve(&greedy_symbols, cache_bits)
+    }
+
+    /// More parses worth coding after `first`: rounds started from runs only
+    /// instead (where long-distance copies mislead the cost model: noise,
+    /// dithering) when estimated cheaper, and the cheaper of the two without
+    /// a color cache, since the estimate sees one group of codes and with
+    /// codes per tile the cache gains less.
+    pub(crate) fn more(&self, first: &Parse) -> Vec<Parse> {
+        if self.rounds == 0 {
+            return Vec::new();
+        }
+        let runs = [self.runs_left.as_slice(), self.runs_up.as_slice()];
+        let seed = runs_only(&self.argb, self.width, runs, &self.codes);
+        let from_runs = self.improve(&seed, best_cache_bits(&seed, &self.argb, MAX_CACHE_BITS));
+        let use_runs = from_runs.cost < first.cost;
+        let cheaper = if use_runs { &from_runs } else { first };
+        let without = (cheaper.cache_bits > 0)
+            .then(|| self.improve(&without_cache(&cheaper.symbols, &self.argb), 0));
+        let mut out = Vec::new();
+        if use_runs {
+            out.push(from_runs);
+        }
+        out.extend(without);
+        out
+    }
+
+    /// `parse` again under the costs of each tile's group of codes in
+    /// `meta`: literals get cheaper where the codes fit them, so fewer short
+    /// copies pay.
+    pub(crate) fn reparse(&self, parse: &Parse, meta: &Meta) -> Option<Parse> {
+        if self.rounds == 0 {
+            return None;
+        }
+        let tiles_w = self.width.div_ceil(1 << meta.bits);
+        let group = |i: usize| {
+            let (x, y) = (i % self.width, i / self.width);
+            usize::from(meta.tiles[(y >> meta.bits) * tiles_w + (x >> meta.bits)])
+        };
+        let groups = usize::from(meta.tiles.iter().copied().max().unwrap_or(0)) + 1;
+        let mut histograms = vec![Histogram::new(parse.cache_bits); groups];
+        let mut pos = 0;
+        for &s in &parse.symbols {
+            histograms[group(pos)].add(s);
+            pos += s.pixels();
+        }
+        let models: Vec<CostModel> = histograms.iter().map(CostModel::new).collect();
+        let hits = cache_hits(&self.argb, parse.cache_bits);
+        let symbols = self.shortest_path(&hits, &models, &group);
+        Some(Parse { symbols, cache_bits: parse.cache_bits, cost: parse.cost })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cache_hits, parse};
+    use super::{Parser, cache_hits};
     use crate::lossless::codes::{DistanceCodes, Symbol};
     use rupamotion_image_core::Effort;
 
@@ -464,8 +613,12 @@ mod tests {
             })
             .collect();
         for effort in [Effort::Fast, Effort::Default, Effort::Max] {
-            let parsed = parse(&pixels, width, effort);
-            assert_eq!(expand(&parsed.symbols, width, parsed.cache_bits), pixels, "{effort:?}");
+            let parser = Parser::new(pixels.clone(), width, effort);
+            let first = parser.parse();
+            let more = parser.more(&first);
+            for parsed in std::iter::once(&first).chain(&more) {
+                assert_eq!(expand(&parsed.symbols, width, parsed.cache_bits), pixels, "{effort:?}");
+            }
         }
         assert_eq!(cache_hits(&[0, 5, 0], 3)[0], cache_hits(&[0], 3)[0]);
     }

@@ -188,6 +188,10 @@ mod tests {
             image(PixelFormat::Rgba8, 1, 1, |_, _, _| 77),
             image(PixelFormat::Rgb8, 300, 2, |x, _, c| ((x / 7) as u8).wrapping_mul(c as u8 + 3)),
             image(PixelFormat::Rgb8, 1, 200, |_, y, c| ((y / 3) as u8).wrapping_mul(c as u8 + 1)),
+            // 23 colors in a dither: palette with predicted indexes.
+            image(PixelFormat::Rgb8, 40, 30, |x, y, c| {
+                (((x * 13 + y * 7 + x * y) % 23) * 11 + c as u32 * 40) as u8
+            }),
         ];
         for effort in [Effort::Fast, Effort::Default, Effort::Max] {
             for original in &cases {

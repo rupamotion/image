@@ -414,6 +414,178 @@ pub(crate) fn index_image(argb: &[u32], width: usize, colors: &[u32]) -> (Vec<u3
     (out, packed_w)
 }
 
+/// `colors` reordered so that colors which touch in the image (left or top
+/// neighbors) get nearby indexes, which makes the indexes predictable from
+/// their neighbors (Zeng's method, as modified by libwebp: the next color is
+/// the one touching the placed ones most, put at the end it touches more).
+pub(crate) fn touch_order(argb: &[u32], width: usize, colors: &[u32]) -> Vec<u32> {
+    let n = colors.len();
+    if n < 3 {
+        return colors.to_vec();
+    }
+    let indexes = index_image_unpacked(argb, colors);
+    let mut touch = vec![0_u64; n * n];
+    for (i, &c) in indexes.iter().enumerate() {
+        let c = c as usize;
+        let mut count = |o: u8| {
+            let o = usize::from(o);
+            if o != c {
+                touch[c * n + o] += 1;
+                touch[o * n + c] += 1;
+            }
+        };
+        if i % width != 0 {
+            count(indexes[i - 1]);
+        }
+        if i >= width {
+            count(indexes[i - width]);
+        }
+    }
+    let (mut a, mut b, mut most) = (0, 1, 0);
+    for i in 0..n {
+        for j in i + 1..n {
+            if touch[i * n + j] > most {
+                (a, b, most) = (i, j, touch[i * n + j]);
+            }
+        }
+    }
+    let mut order = std::collections::VecDeque::from([a, b]);
+    let mut placed = vec![false; n];
+    placed[a] = true;
+    placed[b] = true;
+    let mut sums: Vec<u64> = (0..n).map(|k| touch[k * n + a] + touch[k * n + b]).collect();
+    for _ in 2..n {
+        let Some(next) = (0..n).filter(|&k| !placed[k]).max_by_key(|&k| (sums[k], usize::MAX - k))
+        else {
+            break;
+        };
+        // Weigh the touches by closeness to each end.
+        let len = order.len() as u64;
+        let (mut front, mut back) = (0, 0);
+        for (pos, &k) in (0_u64..).zip(order.iter()) {
+            let t = touch[next * n + k];
+            front += t * (len - pos);
+            back += t * (pos + 1);
+        }
+        if front > back {
+            order.push_front(next);
+        } else {
+            order.push_back(next);
+        }
+        placed[next] = true;
+        for (k, sum) in sums.iter_mut().enumerate() {
+            *sum += touch[k * n + next];
+        }
+    }
+    let mut order: Vec<usize> = order.into();
+    move_colors(&mut order, &touch, n);
+    // Also from colors ordered by brightness.
+    let mut bright: Vec<usize> = (0..n).collect();
+    bright.sort_by_key(|&k| {
+        let c = colors[k];
+        299 * channel(c, 16) + 587 * channel(c, 8) + 114 * channel(c, 0)
+    });
+    move_colors(&mut bright, &touch, n);
+    let (a, b) = (spread(&order, &touch, n), spread(&bright, &touch, n));
+    if b < a {
+        order = bright;
+    }
+    order.into_iter().map(|k| colors[k]).collect()
+}
+
+/// Moves single colors to the place where they lower [`spread`] most, while
+/// any does.
+fn move_colors(order: &mut Vec<usize>, touch: &[u64], n: usize) {
+    let t = |a: usize, b: usize| touch[a * n + b] as i64;
+    let row: Vec<i64> = (0..n).map(|a| (0..n).map(|b| t(a, b)).sum()).collect();
+    // cut[b]: touches between order[..b] and order[b..].
+    let cuts = |order: &[usize]| {
+        let mut cut = vec![0_i64; order.len() + 1];
+        for (b, &k) in order.iter().enumerate() {
+            let left: i64 = order[..b].iter().map(|&j| t(j, k)).sum();
+            cut[b + 1] = cut[b] + row[k] - 2 * left;
+        }
+        cut
+    };
+    let mut cut = cuts(order);
+    for _ in 0..20 {
+        let mut improved = false;
+        for u in 0..n {
+            let Some(from) = order.iter().position(|&k| k == u) else {
+                continue;
+            };
+            let rest: Vec<usize> = order.iter().copied().filter(|&k| k != u).collect();
+            // Cost of u at each slot b of `rest`: its own pairs, plus the
+            // cut between rest[..b] and rest[b..] (whose pairs grow by one),
+            // from the cuts of the whole order less u's own touches.
+            let w: Vec<i64> = rest.iter().map(|&k| t(u, k)).collect();
+            let mut own: i64 = w.iter().zip(1_i64..).map(|(&x, d)| x * d).sum();
+            let (mut left_w, mut right_w) = (0_i64, w.iter().sum::<i64>());
+            let mut best = (i64::MAX, 0);
+            let mut current = 0;
+            for b in 0..=rest.len() {
+                let cut_rest = if b <= from { cut[b] - left_w } else { cut[b + 1] - right_w };
+                let total = own + cut_rest;
+                if b == from {
+                    current = total;
+                }
+                if total < best.0 {
+                    best = (total, b);
+                }
+                if b == rest.len() {
+                    break;
+                }
+                own += left_w - (right_w - w[b]);
+                left_w += w[b];
+                right_w -= w[b];
+            }
+            if best.0 < current {
+                let mut next = rest;
+                next.insert(best.1, u);
+                *order = next;
+                cut = cuts(order);
+                improved = true;
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+}
+
+/// The sum over touching pairs of touches times index distance.
+fn spread(order: &[usize], touch: &[u64], n: usize) -> u64 {
+    let mut pos = vec![0_u64; n];
+    for (p, &k) in (0..).zip(order) {
+        pos[k] = p;
+    }
+    let mut sum = 0;
+    for u in 0..n {
+        for v in u + 1..n {
+            sum += touch[u * n + v] * pos[u].abs_diff(pos[v]);
+        }
+    }
+    sum
+}
+
+/// Each pixel's index in `colors` (any order), one byte each.
+fn index_image_unpacked(argb: &[u32], colors: &[u32]) -> Vec<u8> {
+    let mut lookup: Vec<(u32, u8)> = colors.iter().zip(0..=255).map(|(&c, i)| (c, i)).collect();
+    lookup.sort_unstable();
+    let mut last: Option<(u32, u8)> = None;
+    argb.iter()
+        .map(|&p| match last {
+            Some((color, index)) if color == p => index,
+            _ => {
+                let found =
+                    lookup.binary_search_by_key(&p, |&(c, _)| c).map_or(0, |at| lookup[at].1);
+                last = Some((p, found));
+                found
+            }
+        })
+        .collect()
+}
+
 /// The palette as written: each entry minus the one before it.
 pub(crate) fn palette_deltas(colors: &[u32]) -> Vec<u32> {
     let mut prev = 0;
@@ -429,7 +601,9 @@ pub(crate) fn palette_deltas(colors: &[u32]) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Multipliers, add_pixels, delta, predict, sub_pixels, subtract_green};
+    use super::{
+        Multipliers, add_pixels, delta, predict, spread, sub_pixels, subtract_green, touch_order,
+    };
 
     #[test]
     fn pixel_arithmetic_wraps_per_channel() {
@@ -464,5 +638,31 @@ mod tests {
                 & 0xff) as u32;
             assert_eq!((t & 0xff00_ff00) | (red << 16) | blue, p);
         }
+    }
+
+    #[test]
+    fn touch_order_keeps_every_color_and_brings_touching_ones_together() {
+        // Stripes of colors 0, 5, 1, 4, 2, 3 (by value) side by side: the
+        // order should follow the stripes.
+        let colors: Vec<u32> = (0..6).map(|i| 0xff00_0000 | (i * 0x10)).collect();
+        let stripes = [0, 5, 1, 4, 2, 3];
+        let width = 24;
+        let argb: Vec<u32> = (0..width * 8).map(|i| colors[stripes[i % width / 4]]).collect();
+        let ordered = touch_order(&argb, width, &colors);
+        let mut sorted = ordered.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, colors);
+        let index = |c: u32| ordered.iter().position(|&o| o == c).unwrap();
+        for pair in stripes.windows(2) {
+            let (a, b) = (index(colors[pair[0]]), index(colors[pair[1]]));
+            assert_eq!(a.abs_diff(b), 1, "{ordered:x?}");
+        }
+        let n = colors.len();
+        let mut touch = vec![0; n * n];
+        for pair in stripes.windows(2) {
+            touch[pair[0] * n + pair[1]] = 1;
+            touch[pair[1] * n + pair[0]] = 1;
+        }
+        assert_eq!(spread(&stripes, &touch, n), 5);
     }
 }

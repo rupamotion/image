@@ -318,14 +318,22 @@ impl Histogram {
 
     /// Estimated size in bits of the symbols and their five codes.
     pub(crate) fn cost(&self) -> f64 {
-        self.counts.iter().map(|c| alphabet_cost(c)).sum::<f64>() + self.extra_bits as f64
+        self.cost_with(1.0)
     }
 
-    /// Estimated cost of the merge of `self` and `other`.
-    pub(crate) fn merged_cost(&self, other: &Self) -> f64 {
+    /// [`Self::cost`] with the estimate of the codes' headers scaled by
+    /// `header`.
+    pub(crate) fn cost_with(&self, header: f64) -> f64 {
+        self.counts.iter().map(|c| cost_from(c.iter().copied(), header)).sum::<f64>()
+            + self.extra_bits as f64
+    }
+
+    /// Estimated cost of the merge of `self` and `other`, the headers scaled
+    /// by `header`.
+    pub(crate) fn merged_cost(&self, other: &Self, header: f64) -> f64 {
         let mut total = (self.extra_bits + other.extra_bits) as f64;
         for (a, b) in self.counts.iter().zip(&other.counts) {
-            total += alphabet_cost_sum(a, b);
+            total += cost_from(a.iter().zip(b).map(|(&x, &y)| x + y), header);
         }
         total
     }
@@ -344,18 +352,10 @@ pub(crate) fn nlog2n(n: u32) -> f64 {
     n * n.log2()
 }
 
-/// Estimated bits of the symbols counted in `counts` plus their code.
-fn alphabet_cost(counts: &[u32]) -> f64 {
-    cost_from(counts.iter().copied())
-}
-
-fn alphabet_cost_sum(a: &[u32], b: &[u32]) -> f64 {
-    cost_from(a.iter().zip(b).map(|(&x, &y)| x + y))
-}
-
-/// Shannon entropy of the counts, plus an estimate of the code's header:
-/// about 4 bits per used symbol, a few per run of unused ones.
-fn cost_from(counts: impl Iterator<Item = u32>) -> f64 {
+/// Shannon entropy of the counts, plus an estimate of the code's header
+/// (scaled by `header`): about 4 bits per used symbol, a few per run of
+/// unused ones.
+fn cost_from(counts: impl Iterator<Item = u32>, header: f64) -> f64 {
     let (mut total, mut sum_nlogn, mut used, mut zero_runs) = (0_u32, 0.0, 0_u32, 0_u32);
     let mut in_zeros = false;
     let mut max = 0_u32;
@@ -380,8 +380,7 @@ fn cost_from(counts: impl Iterator<Item = u32>) -> f64 {
             let bits = nlog2n(total) - sum_nlogn;
             // A symbol never takes less than one bit when others are used.
             bits.max(f64::from(total - max))
-                + 3.5 * f64::from(used)
-                + 5.0 * f64::from(zero_runs)
+                + header * (3.5 * f64::from(used) + 5.0 * f64::from(zero_runs))
                 + 12.0
         }
     }
