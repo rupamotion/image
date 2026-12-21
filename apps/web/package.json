@@ -22,7 +22,7 @@
     "astro": "^7.5.2",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
-    "typescript": "^6.0.3"
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=22.23.4"
