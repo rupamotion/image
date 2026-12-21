@@ -15,7 +15,7 @@ rupamotion-image-core.workspace = true
 
 [dev-dependencies]
 # An independent DEFLATE decoder to check our encoder against.
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 
 [lints]
 workspace = true

@@ -230,7 +230,7 @@ dependencies = [
 name = "rupamotion-image-png"
 version = "0.0.0"
 dependencies = [
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "png",
  "rupamotion-image-core",
 ]
