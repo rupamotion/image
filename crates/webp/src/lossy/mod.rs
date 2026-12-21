@@ -731,7 +731,9 @@ pub(crate) fn encode(rgba: &Image, settings: Settings) -> Result<Vec<u8>> {
     if width > MAX_SIDE || height > MAX_SIDE {
         return Err(Error::Unrepresentable { reason: "lossy WebP sides are at most 16383 pixels" });
     }
-    let planes = yuv::from_rgba(rgba.data(), width as usize, height as usize);
+    let sharp = !matches!(settings.effort, Effort::Fast)
+        && yuv::photographic(rgba.data(), width as usize, height as usize);
+    let planes = yuv::from_rgba(rgba.data(), width as usize, height as usize, sharp);
     let index = quality_to_index(settings.quality);
     let (segments, quants) = segment(&planes, index, settings.effort);
     let costs = ModeCosts::new();
