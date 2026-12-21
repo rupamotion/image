@@ -480,11 +480,12 @@ pub(crate) fn touch_order(argb: &[u32], width: usize, colors: &[u32]) -> Vec<u32
     let mut order: Vec<usize> = order.into();
     move_colors(&mut order, &touch, n);
     // Also from colors ordered by brightness.
-    let mut bright: Vec<usize> = (0..n).collect();
-    bright.sort_by_key(|&k| {
-        let c = colors[k];
-        299 * channel(c, 16) + 587 * channel(c, 8) + 114 * channel(c, 0)
-    });
+    let mut keyed: Vec<(u32, u32)> = (0..)
+        .zip(colors)
+        .map(|(k, &c)| (299 * channel(c, 16) + 587 * channel(c, 8) + 114 * channel(c, 0), k))
+        .collect();
+    keyed.sort_unstable();
+    let mut bright: Vec<usize> = keyed.iter().map(|&(_, k)| k as usize).collect();
     move_colors(&mut bright, &touch, n);
     let (a, b) = (spread(&order, &touch, n), spread(&bright, &touch, n));
     if b < a {
@@ -570,7 +571,8 @@ fn spread(order: &[usize], touch: &[u64], n: usize) -> u64 {
 
 /// Each pixel's index in `colors` (any order), one byte each.
 fn index_image_unpacked(argb: &[u32], colors: &[u32]) -> Vec<u8> {
-    let mut lookup: Vec<(u32, u8)> = colors.iter().zip(0..=255).map(|(&c, i)| (c, i)).collect();
+    // (u32, u32) pairs, as `index_image` sorts, so one sort serves both.
+    let mut lookup: Vec<(u32, u32)> = colors.iter().zip(0..).map(|(&c, i)| (c, i)).collect();
     lookup.sort_unstable();
     let mut last: Option<(u32, u8)> = None;
     argb.iter()
@@ -578,7 +580,7 @@ fn index_image_unpacked(argb: &[u32], colors: &[u32]) -> Vec<u8> {
             Some((color, index)) if color == p => index,
             _ => {
                 let found =
-                    lookup.binary_search_by_key(&p, |&(c, _)| c).map_or(0, |at| lookup[at].1);
+                    lookup.binary_search_by_key(&p, |&(c, _)| c).map_or(0, |at| lookup[at].1 as u8);
                 last = Some((p, found));
                 found
             }
