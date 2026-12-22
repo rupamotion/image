@@ -16,7 +16,7 @@ jobs:
     name: Check tag matches versions
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: cargo xtask version | grep -qx "all versions are ${GITHUB_REF_NAME#v}"
 
   cli:
@@ -49,7 +49,7 @@ jobs:
             }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.zig
         uses: mlugg/setup-zig@v2
@@ -65,7 +65,7 @@ jobs:
           else
             cargo build --release --locked --package rupamotion-image-cli --target ${{ matrix.target }}
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/rupa-image${{ contains(matrix.target, 'windows') && '.exe' || '' }}
@@ -80,8 +80,8 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing and provenance
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -89,7 +89,7 @@ jobs:
         with:
           tool: wasm-bindgen,wasm-opt
       - run: cargo xtask wasm
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Publish platform packages
@@ -115,7 +115,7 @@ jobs:
       contents: read
       id-token: write # crates.io trusted publishing
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
       - run: cargo publish --workspace --locked
@@ -129,7 +129,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Package archives
