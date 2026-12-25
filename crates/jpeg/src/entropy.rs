@@ -6,6 +6,8 @@
     reason = "bit counts stay below 64, coefficients within ±2047"
 )]
 
+use rupamotion_image_core::{Error, Result};
+
 use crate::huffman::Table;
 
 /// Bits needed for the magnitude of `value`: its JPEG size category.
@@ -25,14 +27,16 @@ const fn magnitude_bits(value: i32, size: u8) -> u32 {
 /// Writes JPEG entropy-coded data: bits from the most significant, with
 /// every 0xFF byte followed by a stuffed 0x00.
 pub(crate) struct BitWriter {
-    pub(crate) out: Vec<u8>,
+    out: Vec<u8>,
     bits: u64,
     count: u32,
+    /// Set once the output could not grow; what follows is dropped.
+    out_of_memory: bool,
 }
 
 impl BitWriter {
     pub(crate) fn new(out: Vec<u8>) -> Self {
-        Self { out, bits: 0, count: 0 }
+        Self { out, bits: 0, count: 0, out_of_memory: false }
     }
 
     /// Appends the low `count` bits of `value` (at most 24 at a time).
@@ -47,6 +51,11 @@ impl BitWriter {
             self.count -= 8;
             #[allow(clippy::cast_possible_truncation, reason = "one byte")]
             let byte = (self.bits >> self.count) as u8;
+            // Room for the byte and its stuffing. `reserve` would abort.
+            if self.out.capacity() - self.out.len() < 2 && self.out.try_reserve(2).is_err() {
+                self.out_of_memory = true;
+                return;
+            }
             self.out.push(byte);
             if byte == 0xFF {
                 self.out.push(0);
@@ -54,12 +63,13 @@ impl BitWriter {
         }
     }
 
-    /// Pads the last byte with 1 bits, as T.81 asks, and returns the bytes.
-    pub(crate) fn finish(mut self) -> Vec<u8> {
+    /// Pads the last byte with 1 bits, as T.81 asks, and returns the bytes,
+    /// or [`Error::OutOfMemory`] if they did not fit.
+    pub(crate) fn finish(mut self) -> Result<Vec<u8>> {
         let pad = (8 - self.count % 8) % 8;
         #[allow(clippy::cast_possible_truncation, reason = "below 8")]
         self.put((1 << pad) - 1, pad as u8);
-        self.out
+        if self.out_of_memory { Err(Error::OutOfMemory) } else { Ok(self.out) }
     }
 }
 
@@ -136,6 +146,6 @@ mod tests {
         let mut writer = BitWriter::new(Vec::new());
         writer.put(0xFF, 8);
         writer.put(0b101, 3);
-        assert_eq!(writer.finish(), vec![0xFF, 0x00, 0b1011_1111]);
+        assert_eq!(writer.finish().unwrap(), vec![0xFF, 0x00, 0b1011_1111]);
     }
 }

@@ -6,10 +6,13 @@
     reason = "sample values are at most 65535, depths at most 16, positions within a row"
 )]
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::ops::Range;
 
 use rupamotion_image_core::{Effort, Error, Image, Limits, PixelFormat, Result, buffer};
 
+use crate::filter::Rows;
+use crate::memory::try_filled;
 use crate::reindex::Touches;
 
 /// PNG color type values (IHDR byte 9).
@@ -87,6 +90,16 @@ impl Plan {
         chunk(self.plte()) + chunk(self.trns())
     }
 
+    /// Whether index `i` of the palette always means gray level `i`.
+    fn lists_gray_levels(&self) -> bool {
+        self.color == ColorType::Indexed
+            && self.depth <= 8
+            && (0_u32..).zip(&self.palette).all(|(level, &color)| {
+                let value = u8::try_from(level * 255 / ((1 << self.depth) - 1)).unwrap_or(255);
+                color == [value, value, value, 255]
+            })
+    }
+
     /// Rough output size, to try the most promising plans first.
     fn estimate(&self, pixels: usize) -> usize {
         let data = pixels.saturating_mul(self.bits_per_pixel()) / 8;
@@ -105,18 +118,104 @@ enum Alpha {
     Full,
 }
 
+/// One pixel as RGBA samples of 8 bits, or 16 when the source is wide.
+pub(crate) type Pixel = [u16; 4];
+
+/// An image read row by row as [`Pixel`]s straight from its own layout, as a
+/// converted copy would take several times the memory of a gray image.
+pub(crate) struct Source<'a> {
+    image: Cow<'a, Image>,
+    /// 8 bits per sample would lose precision.
+    pub(crate) wide: bool,
+}
+
+impl<'a> Source<'a> {
+    fn new(image: &'a Image) -> Result<Self> {
+        let image = if image.pixel_format().bytes_per_channel() <= 2 {
+            Cow::Borrowed(image)
+        } else {
+            // Float samples are stored as 16-bit.
+            Cow::Owned(image.to_pixel_format(PixelFormat::Rgba16, &Limits::UNLIMITED)?)
+        };
+        // 16-bit samples that are multiples of 257 have equal bytes and fit in 8 bits.
+        let wide = image.pixel_format().bytes_per_channel() == 2
+            && !image.data().as_chunks::<2>().0.iter().all(|[hi, lo]| hi == lo);
+        Ok(Self { image, wide })
+    }
+
+    pub(crate) fn width(&self) -> usize {
+        usize::try_from(self.image.width()).unwrap_or(0)
+    }
+
+    pub(crate) fn height(&self) -> usize {
+        usize::try_from(self.image.height()).unwrap_or(0)
+    }
+
+    /// The value of an opaque alpha sample.
+    const fn max(&self) -> u16 {
+        if self.wide { u16::MAX } else { 255 }
+    }
+
+    /// Reads row `r` into `out`, one entry per pixel.
+    pub(crate) fn row(&self, r: usize, out: &mut [Pixel]) {
+        let format = self.image.pixel_format();
+        let len = self.width() * usize::from(format.bytes_per_pixel());
+        let data = self.image.data().get(r * len..(r + 1) * len).unwrap_or_default();
+        let (channels, max) = (format.channels(), self.max());
+        match (format.bytes_per_channel(), self.wide) {
+            (1, _) => unpack(data, channels, max, |[v]| u16::from(v), out),
+            (_, true) => unpack(data, channels, max, u16::from_ne_bytes, out),
+            // Both bytes are equal.
+            (_, false) => unpack(data, channels, max, |[v, _]| u16::from(v), out),
+        }
+    }
+}
+
+/// Reads packed samples of `N` bytes, 1 to 4 per pixel, into pixels.
+pub(crate) fn unpack<const N: usize>(
+    data: &[u8],
+    channels: u8,
+    max: u16,
+    sample: impl Fn([u8; N]) -> u16,
+    out: &mut [Pixel],
+) {
+    let samples = data.as_chunks::<N>().0;
+    match channels {
+        1 => {
+            for (dst, &g) in out.iter_mut().zip(samples) {
+                let g = sample(g);
+                *dst = [g, g, g, max];
+            }
+        }
+        2 => {
+            for (dst, &[g, a]) in out.iter_mut().zip(samples.as_chunks::<2>().0) {
+                let g = sample(g);
+                *dst = [g, g, g, sample(a)];
+            }
+        }
+        3 => {
+            for (dst, &[r, g, b]) in out.iter_mut().zip(samples.as_chunks::<3>().0) {
+                *dst = [sample(r), sample(g), sample(b), max];
+            }
+        }
+        _ => {
+            for (dst, &rgba) in out.iter_mut().zip(samples.as_chunks::<4>().0) {
+                *dst = rgba.map(&sample);
+            }
+        }
+    }
+}
+
 /// What an image needs, computed once and shared by every plan.
-pub(crate) struct Analysis {
-    /// The image as RGBA8, or RGBA16 when 8 bits would lose precision.
-    pub(crate) canonical: Image,
-    wide: bool,
+pub(crate) struct Analysis<'a> {
+    pub(crate) source: Source<'a>,
     gray: bool,
+    /// Smallest depth that holds every gray value (only valid with `gray`).
+    gray_depth: u8,
     alpha: Alpha,
     /// Distinct RGBA colors with their counts, in order of first appearance,
     /// if 256 or fewer (8-bit only).
     colors: Option<Colors>,
-    /// With `colors`: each pixel's color, as an index into `colors`.
-    ids: Vec<u8>,
 }
 
 /// Distinct colors with their pixel counts.
@@ -137,11 +236,24 @@ impl ColorTable {
         Self { slots: vec![(0, 0); COLOR_SLOTS] }
     }
 
+    /// The table that gives each of `colors` its position in the list.
+    fn of(colors: impl IntoIterator<Item = [u8; 4]>) -> Self {
+        let mut table = Self::new();
+        for (i, color) in colors.into_iter().enumerate() {
+            table.index(color, i);
+        }
+        table
+    }
+
+    fn first_slot(key: u32) -> usize {
+        usize::try_from(key.wrapping_mul(0x9E37_79B1) >> 22).unwrap_or(0)
+    }
+
     /// The index of `color`, given `next` if it is new; None once the table
     /// holds 256 colors and `color` is not one of them.
     fn index(&mut self, color: [u8; 4], next: usize) -> Option<usize> {
         let key = u32::from_le_bytes(color);
-        let mut slot = usize::try_from(key.wrapping_mul(0x9E37_79B1) >> 22).unwrap_or(0);
+        let mut slot = Self::first_slot(key);
         loop {
             match self.slots.get_mut(slot % COLOR_SLOTS) {
                 Some(&mut (k, index)) if index != 0 && k == key => {
@@ -157,6 +269,40 @@ impl ColorTable {
             }
         }
     }
+
+    /// The index of `color`, or 0 if it is not in the table.
+    fn find(&self, color: [u8; 4]) -> u8 {
+        let key = u32::from_le_bytes(color);
+        let mut slot = Self::first_slot(key);
+        loop {
+            match self.slots.get(slot % COLOR_SLOTS) {
+                Some(&(k, index)) if index != 0 && k == key => {
+                    return u8::try_from(index - 1).unwrap_or(0);
+                }
+                Some(&(_, index)) if index != 0 => slot = slot.wrapping_add(1),
+                _ => return 0,
+            }
+        }
+    }
+
+    /// The index of each pixel's color. Neighbors often share a color, so
+    /// the last one is checked first.
+    fn indexes<'p>(&'p self, pixels: &'p [Pixel]) -> impl Iterator<Item = u8> + 'p {
+        let mut last = None;
+        pixels.iter().map(move |&pixel| match last {
+            Some((color, index)) if color == pixel => index,
+            _ => {
+                let index = self.find(narrow(pixel));
+                last = Some((pixel, index));
+                index
+            }
+        })
+    }
+}
+
+/// A pixel of a source that is not wide, as bytes.
+fn narrow(pixel: Pixel) -> [u8; 4] {
+    pixel.map(|v| u8::try_from(v).unwrap_or(u8::MAX))
 }
 
 /// Which PNG color types the result may use.
@@ -168,97 +314,90 @@ pub(crate) struct Allowed {
 
 impl Allowed {
     pub(crate) const ANY: Self = Self { gray: true, color: true };
+    pub(crate) const GRAY: Self = Self { gray: true, color: false };
+    pub(crate) const COLOR: Self = Self { gray: false, color: true };
 }
 
-fn pixels(image: &Image) -> impl Iterator<Item = [u16; 4]> + '_ {
-    let wide = image.pixel_format() == PixelFormat::Rgba16;
-    let step = if wide { 8 } else { 4 };
-    image.data().chunks_exact(step).map(move |p| match *p {
-        [r, g, b, a] => [r, g, b, a].map(u16::from),
-        [r0, r1, g0, g1, b0, b1, a0, a1] => [
-            u16::from_ne_bytes([r0, r1]),
-            u16::from_ne_bytes([g0, g1]),
-            u16::from_ne_bytes([b0, b1]),
-            u16::from_ne_bytes([a0, a1]),
-        ],
-        _ => [0; 4],
-    })
-}
-
-pub(crate) fn analyze(image: &Image) -> Result<Analysis> {
-    let wide = match image.pixel_format().bytes_per_channel() {
-        1 => false,
-        // 16-bit samples that are multiples of 257 have equal bytes and fit in 8 bits.
-        2 => !image.data().as_chunks::<2>().0.iter().all(|[hi, lo]| hi == lo),
-        _ => true,
-    };
-    let target = if wide { PixelFormat::Rgba16 } else { PixelFormat::Rgba8 };
-    let canonical = image.to_pixel_format(target, &Limits::UNLIMITED)?;
-    let max = if wide { u16::MAX } else { 255 };
-
-    let gray = pixels(&canonical).all(|[r, g, b, _]| r == g && g == b);
-    let mut alpha = Alpha::None;
-    for [r, g, b, a] in pixels(&canonical) {
-        alpha = match (alpha, a) {
-            (_, a) if a == max => continue,
-            (Alpha::None, 0) => Alpha::Key([r, g, b]),
-            (Alpha::Key(key), 0) if key == [r, g, b] => Alpha::Key(key),
-            _ => Alpha::Full,
-        };
-        if alpha == Alpha::Full {
-            break;
-        }
-    }
-    if let Alpha::Key(key) = alpha
-        && pixels(&canonical).any(|[r, g, b, a]| a == max && [r, g, b] == key)
-    {
-        alpha = Alpha::Full;
-    }
-
-    let (colors, ids) = if wide { (None, Vec::new()) } else { distinct_colors(&canonical)? };
-    Ok(Analysis { canonical, wide, gray, alpha, colors, ids })
-}
-
-/// The distinct colors of an RGBA8 image in order of first appearance, with
-/// their counts and each pixel's index among them, if there are 256 or fewer.
-fn distinct_colors(image: &Image) -> Result<(Option<Colors>, Vec<u8>)> {
-    let pixels = image.data().as_chunks::<4>().0;
+pub(crate) fn analyze(image: &Image) -> Result<Analysis<'_>> {
+    let source = Source::new(image)?;
+    let max = source.max();
+    let (mut gray, mut depth, mut alpha) = (true, 1, Alpha::None);
     let mut table = ColorTable::new();
-    let mut colors: Vec<([u8; 4], usize)> = Vec::new();
-    let mut ids = buffer::try_with_capacity(pixels.len())?;
-    // Neighbors often share a color: the last one is checked first.
-    let mut last = None;
-    for &pixel in pixels {
-        let index = match last {
-            Some((color, index)) if color == pixel => index,
-            _ => match table.index(pixel, colors.len()) {
-                Some(index) => index,
-                None => return Ok((None, Vec::new())),
-            },
-        };
-        last = Some((pixel, index));
-        match colors.get_mut(index) {
-            Some((_, count)) => *count = count.saturating_add(1),
-            None => colors.push((pixel, 1)),
+    let mut colors: Option<Colors> = (!source.wide).then(Vec::new);
+    let mut last: Option<(Pixel, usize)> = None;
+    let mut row = try_filled([0; 4], source.width())?;
+    for r in 0..source.height() {
+        if !gray && alpha == Alpha::Full && colors.is_none() {
+            break; // Nothing left to find out.
         }
-        ids.push(u8::try_from(index).unwrap_or(0));
+        source.row(r, &mut row);
+        for &pixel in &row {
+            // Neighbors often share a color, and a repeat says nothing new.
+            if let Some((color, index)) = last
+                && color == pixel
+            {
+                if let Some((_, count)) = colors.as_mut().and_then(|c| c.get_mut(index)) {
+                    *count = count.saturating_add(1);
+                }
+                continue;
+            }
+            let [red, green, blue, a] = pixel;
+            gray &= red == green && green == blue;
+            if gray && depth < 8 {
+                depth = depth.max(gray_depth(red));
+            }
+            alpha = match (alpha, a) {
+                (alpha, a) if a == max => alpha,
+                (Alpha::None, 0) => Alpha::Key([red, green, blue]),
+                (Alpha::Key(key), 0) if key == [red, green, blue] => Alpha::Key(key),
+                _ => Alpha::Full,
+            };
+            let mut index = 0;
+            if let Some(list) = &mut colors {
+                match table.index(narrow(pixel), list.len()) {
+                    Some(i) => {
+                        index = i;
+                        match list.get_mut(i) {
+                            Some((_, count)) => *count = count.saturating_add(1),
+                            None => list.push((narrow(pixel), 1)),
+                        }
+                    }
+                    None => colors = None,
+                }
+            }
+            last = Some((pixel, index));
+        }
     }
-    Ok((Some(colors), ids))
+    // An opaque pixel of the key's color rules the key out.
+    if let Alpha::Key([red, green, blue]) = alpha {
+        let clash = [red, green, blue, max];
+        let clashes = match &colors {
+            Some(colors) => colors.iter().any(|&(color, _)| color == narrow(clash)),
+            None => (0..source.height()).any(|r| {
+                source.row(r, &mut row);
+                row.contains(&clash)
+            }),
+        };
+        if clashes {
+            alpha = Alpha::Full;
+        }
+    }
+    Ok(Analysis { gray_depth: if source.wide { 16 } else { depth }, source, gray, alpha, colors })
 }
 
-/// Smallest gray depth whose levels include every value (8-bit input).
-fn gray_depth(values: impl Iterator<Item = u16>) -> u8 {
-    let mut depth = 1;
-    for value in values {
-        // Levels of depth d are multiples of 255 / (2^d - 1).
-        while depth < 8 && value % (255 / ((1 << depth) - 1)) != 0 {
-            depth *= 2;
-        }
-        if depth == 8 {
-            break;
-        }
+/// Smallest gray depth with a level for `value` (8-bit input). Levels of a
+/// smaller depth are levels of every larger one.
+const fn gray_depth(value: u16) -> u8 {
+    // Levels of depth d are multiples of 255 / (2^d - 1).
+    if value.is_multiple_of(255) {
+        1
+    } else if value.is_multiple_of(85) {
+        2
+    } else if value.is_multiple_of(17) {
+        4
+    } else {
+        8
     }
-    depth
 }
 
 fn luma([r, g, b, _]: [u8; 4]) -> u32 {
@@ -291,20 +430,43 @@ fn palette_plan(colors: &[([u8; 4], usize)], by_luma: bool) -> Plan {
 /// nearby indexes (see [`crate::reindex`]), in the two ways that each win on
 /// some dithering patterns: Zeng's order refined by swaps, grown from first
 /// appearance, and Zeng's original order grown from `base`'s order (by count).
-fn neighbor_plans(base: &Plan, colors: &[([u8; 4], usize)], analysis: &Analysis) -> [Plan; 2] {
+fn neighbor_plans(
+    base: &Plan,
+    colors: &[([u8; 4], usize)],
+    source: &Source<'_>,
+) -> Result<[Plan; 2]> {
     let reorder = |list: &[[u8; 4]], order: Vec<usize>| {
         let mut plan = base.clone();
         plan.palette = order.into_iter().filter_map(|i| list.get(i).copied()).collect();
         plan
     };
     let seen: Vec<[u8; 4]> = colors.iter().map(|&(c, _)| c).collect();
-    let width = usize::try_from(analysis.canonical.width()).unwrap_or(0);
-    let touches = Touches::new(seen.len(), &analysis.ids, width);
+    let touches = count_touches(&seen, source)?;
     let mut refined = touches.zeng();
     touches.refine(&mut refined, SWAP_REACH);
     // `base` lists the same colors by count.
     let by_count = touches.reordered(&positions(&base.palette, &seen));
-    [reorder(&seen, refined), reorder(&base.palette, by_count.zeng_ends())]
+    Ok([reorder(&seen, refined), reorder(&base.palette, by_count.zeng_ends())])
+}
+
+/// How often each two of `colors`, which are all the image has, touch in it.
+fn count_touches(colors: &[[u8; 4]], source: &Source<'_>) -> Result<Touches> {
+    let table = ColorTable::of(colors.iter().copied());
+    let mut touches = Touches::new(colors.len());
+    let mut pixels = try_filled([0; 4], source.width())?;
+    let (mut above, mut ids) = (Vec::new(), buffer::try_zeroed(source.width())?);
+    for r in 0..source.height() {
+        source.row(r, &mut pixels);
+        for (id, index) in ids.iter_mut().zip(table.indexes(&pixels)) {
+            *id = index;
+        }
+        touches.add_row(&above, &ids);
+        if above.is_empty() {
+            above = buffer::try_zeroed(ids.len())?;
+        }
+        std::mem::swap(&mut above, &mut ids);
+    }
+    Ok(touches)
 }
 
 /// Where each of `colors` is in `list` (0 if absent).
@@ -317,9 +479,14 @@ fn positions(colors: &[[u8; 4]], list: &[[u8; 4]]) -> Vec<usize> {
 const SWAP_REACH: usize = 16;
 
 /// Lossless plans for the image, most promising first.
-pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Vec<Plan> {
-    let wide_depth = if analysis.wide { 16 } else { 8 };
-    let pixels = analysis.canonical.data().len() / if analysis.wide { 8 } else { 4 };
+pub(crate) fn plans(
+    analysis: &Analysis<'_>,
+    effort: Effort,
+    allowed: Allowed,
+) -> Result<Vec<Plan>> {
+    let source = &analysis.source;
+    let wide_depth = if source.wide { 16 } else { 8 };
+    let pixels = source.width().saturating_mul(source.height());
     let mut plans = Vec::new();
 
     if analysis.gray && allowed.gray {
@@ -335,12 +502,7 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
                     Alpha::Key(key) => Some(key),
                     _ => None,
                 };
-                let depth = if analysis.wide {
-                    16
-                } else {
-                    let values = pixels_of(analysis).map(|[v, _, _, _]| v);
-                    gray_depth(values.chain(key.map(|[v, _, _]| v)))
-                };
+                let depth = analysis.gray_depth;
                 // Store the key in the units of the chosen depth.
                 let scale = if depth < 8 { 255 / ((1 << depth) - 1) } else { 1 };
                 let key = key.map(|[v, _, _]| [v / scale; 3]);
@@ -356,7 +518,7 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
         let at = plans.len();
         if effort != Effort::Fast {
             if colors.len() > 2 {
-                plans.extend(neighbor_plans(&by_count, colors, analysis));
+                plans.extend(neighbor_plans(&by_count, colors, source)?);
             }
             plans.push(palette_plan(colors, true));
         }
@@ -373,111 +535,118 @@ pub(crate) fn plans(analysis: &Analysis, effort: Effort, allowed: Allowed) -> Ve
 
     plans.sort_by_key(|plan| plan.estimate(pixels));
     plans.dedup();
+    // A palette that lists the gray levels in order gives the same scanlines
+    // as gray does, plus the palette.
+    if let Some(gray) = plans.iter().find(|p| p.color == ColorType::Gray && p.key.is_none()) {
+        let depth = gray.depth;
+        plans.retain(|p| p.depth != depth || !p.lists_gray_levels());
+    }
     let keep = match effort {
         Effort::Fast => 1,
         Effort::Default => 4,
         _ => plans.len(),
     };
     plans.truncate(keep);
-    plans
+    Ok(plans)
 }
 
-fn pixels_of(analysis: &Analysis) -> impl Iterator<Item = [u16; 4]> + '_ {
-    pixels(&analysis.canonical)
+/// Packs the image into a plan's unfiltered scanlines, one row at a time.
+pub(crate) struct Packer<'a> {
+    pub(crate) plan: Plan,
+    source: &'a Source<'a>,
+    row_len: usize,
+    /// Positions of the palette's colors.
+    table: ColorTable,
 }
 
-/// Packs the image into unfiltered scanlines for `plan`.
-pub(crate) fn scanlines(plan: &Plan, analysis: &Analysis) -> Result<Vec<u8>> {
-    let image = &analysis.canonical;
-    let row_len = plan.row_len(image.width())?;
-    let width = usize::try_from(image.width()).unwrap_or(0);
-    let height = usize::try_from(image.height()).unwrap_or(0);
-    let mut out = buffer::try_zeroed(row_len.checked_mul(height).ok_or(Error::OutOfMemory)?)?;
-    if plan.color == ColorType::Indexed
-        && let Some(colors) = &analysis.colors
-        && analysis.ids.len() == width.saturating_mul(height)
-    {
-        // Pixels are already indexes into the colors as first seen: only
-        // the palette's order differs.
-        let seen: Vec<[u8; 4]> = colors.iter().map(|&(c, _)| c).collect();
-        let mut remap = [0_u8; 256];
-        for (slot, position) in remap.iter_mut().zip(positions(&seen, &plan.palette)) {
-            *slot = u8::try_from(position).unwrap_or(0);
-        }
-        let depth = usize::from(plan.depth);
-        let rows = out.chunks_exact_mut(row_len.max(1)).zip(analysis.ids.chunks(width.max(1)));
-        for (row, ids) in rows {
-            if depth == 8 {
-                for (dst, &id) in row.iter_mut().zip(ids) {
-                    *dst = remap.get(usize::from(id)).copied().unwrap_or(0);
-                }
-                continue;
-            }
-            for (i, &id) in ids.iter().enumerate() {
-                let bit = i * depth;
-                let shift = 8 - depth - bit % 8;
-                if let Some(dst) = row.get_mut(bit / 8) {
-                    *dst |= remap.get(usize::from(id)).copied().unwrap_or(0) << shift;
-                }
-            }
-        }
-        return Ok(out);
+impl<'a> Packer<'a> {
+    pub(crate) fn new(plan: Plan, source: &'a Source<'a>) -> Result<Self> {
+        let row_len = plan.row_len(source.image.width())?;
+        row_len.checked_mul(source.height()).ok_or(Error::OutOfMemory)?;
+        let table = ColorTable::of(plan.palette.iter().copied());
+        Ok(Self { plan, source, row_len, table })
     }
-    let index: HashMap<[u8; 4], u8> = plan
-        .palette
-        .iter()
-        .enumerate()
-        .map(|(i, &color)| (color, u8::try_from(i).unwrap_or(0)))
-        .collect();
-    let depth = u32::from(plan.depth);
-    let scale = if depth < 8 { 255 / ((1_u16 << depth) - 1) } else { 1 };
 
-    let mut source = pixels_of(analysis);
-    for row in out.chunks_exact_mut(row_len.max(1)).take(height) {
-        let mut bit = 0_usize; // for depths below 8
-        let mut byte = 0_usize; // for 8 and 16
-        for [r, g, b, a] in source.by_ref().take(width) {
-            let samples: &[u16] = match plan.color {
-                ColorType::Indexed => {
-                    let rgba = [r, g, b, a].map(|v| u8::try_from(v).unwrap_or(0));
-                    &[u16::from(index.get(&rgba).copied().unwrap_or(0))]
-                }
-                ColorType::Gray => &[r / scale],
-                ColorType::GrayAlpha => &[r, a],
-                ColorType::Rgb => &[r, g, b],
-                ColorType::Rgba => &[r, g, b, a],
-            };
-            for &sample in samples {
-                match depth {
-                    16 => {
-                        for (dst, src) in row.iter_mut().skip(byte).zip(sample.to_be_bytes()) {
-                            *dst = src;
-                        }
-                        byte += 2;
-                    }
-                    8 => {
-                        if let Some(dst) = row.get_mut(byte) {
-                            *dst = u8::try_from(sample).unwrap_or(u8::MAX);
-                        }
-                        byte += 1;
-                    }
-                    _ => {
-                        let shift = 8 - depth - u32::try_from(bit % 8).unwrap_or(0);
-                        if let Some(dst) = row.get_mut(bit / 8) {
-                            *dst |= u8::try_from(sample).unwrap_or(0) << shift;
-                        }
-                        bit += usize::from(plan.depth);
-                    }
-                }
+    fn pack(&self, pixels: &[Pixel], out: &mut [u8]) {
+        let (depth, wide) = (self.plan.depth, self.plan.depth == 16);
+        match self.plan.color {
+            ColorType::Indexed => pack_bits(depth, self.table.indexes(pixels), out),
+            ColorType::Gray if depth < 8 => {
+                let scale = 255 / ((1 << depth) - 1);
+                let levels = pixels.iter().map(|&[v, ..]| u8::try_from(v / scale).unwrap_or(0));
+                pack_bits(depth, levels, out);
             }
+            ColorType::Gray => pack_samples(pixels, wide, |[v, ..]| [v], out),
+            ColorType::GrayAlpha => pack_samples(pixels, wide, |[v, _, _, a]| [v, a], out),
+            ColorType::Rgb => pack_samples(pixels, wide, |[r, g, b, _]| [r, g, b], out),
+            ColorType::Rgba => pack_samples(pixels, wide, |rgba| rgba, out),
         }
     }
-    Ok(out)
+}
+
+impl Rows for Packer<'_> {
+    fn row_len(&self) -> usize {
+        self.row_len
+    }
+
+    fn rows(&self) -> usize {
+        self.source.height()
+    }
+
+    fn distance(&self) -> usize {
+        self.plan.filter_distance()
+    }
+
+    fn for_rows(&self, rows: Range<usize>, each: &mut dyn FnMut(&[u8])) -> Result<()> {
+        let mut pixels = try_filled([0; 4], self.source.width())?;
+        let mut packed = buffer::try_zeroed(self.row_len)?;
+        for r in rows {
+            self.source.row(r, &mut pixels);
+            self.pack(&pixels, &mut packed);
+            each(&packed);
+        }
+        Ok(())
+    }
+}
+
+/// Packs values of `depth` bits (1, 2, 4 or 8), high bits first, padding the
+/// last byte with zeros.
+fn pack_bits(depth: u8, mut values: impl Iterator<Item = u8>, out: &mut [u8]) {
+    for dst in out {
+        let mut byte = 0;
+        let mut shift = 8;
+        while shift > 0 {
+            shift -= depth;
+            byte |= values.next().unwrap_or(0) << shift;
+        }
+        *dst = byte;
+    }
+}
+
+/// Packs the `C` samples `pick` takes from each pixel at 8 or (`wide`) 16 bits.
+fn pack_samples<const C: usize>(
+    pixels: &[Pixel],
+    wide: bool,
+    pick: impl Fn(Pixel) -> [u16; C],
+    out: &mut [u8],
+) {
+    if wide {
+        let samples = out.as_chunks_mut::<2>().0.as_chunks_mut::<C>().0;
+        for (dst, &pixel) in samples.iter_mut().zip(pixels) {
+            *dst = pick(pixel).map(u16::to_be_bytes);
+        }
+    } else {
+        for (dst, &pixel) in out.as_chunks_mut::<C>().0.iter_mut().zip(pixels) {
+            // The low byte is the whole value.
+            *dst = pick(pixel).map(|v| v.to_le_bytes()[0]);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Allowed, ColorType, analyze, gray_depth, plans, scanlines};
+    use super::{Allowed, ColorType, Packer, analyze, gray_depth, plans};
+    use crate::filter::Rows;
     use rupamotion_image_core::{Effort, Image, Limits, PixelFormat};
 
     fn rgba(data: Vec<u8>) -> Image {
@@ -486,15 +655,16 @@ mod tests {
     }
 
     fn best(image: &Image) -> super::Plan {
-        plans(&analyze(image).unwrap(), Effort::Max, Allowed::ANY).remove(0)
+        plans(&analyze(image).unwrap(), Effort::Max, Allowed::ANY).unwrap().remove(0)
     }
 
     #[test]
     fn finds_the_smallest_gray_depth() {
-        assert_eq!(gray_depth([0, 255].into_iter()), 1);
-        assert_eq!(gray_depth([0, 85, 170].into_iter()), 2);
-        assert_eq!(gray_depth([17, 34].into_iter()), 4);
-        assert_eq!(gray_depth([1].into_iter()), 8);
+        let depth = |values: &[u16]| values.iter().map(|&v| gray_depth(v)).max().unwrap();
+        assert_eq!(depth(&[0, 255]), 1);
+        assert_eq!(depth(&[0, 85, 170, 255]), 2);
+        assert_eq!(depth(&[17, 34, 85]), 4);
+        assert_eq!(depth(&[0, 1]), 8);
     }
 
     #[test]
@@ -522,13 +692,28 @@ mod tests {
     }
 
     #[test]
+    fn drops_a_palette_that_repeats_gray() {
+        let bw = rgba([0, 0, 0, 255, 255, 255, 255, 255].repeat(32));
+        let plans = plans(&analyze(&bw).unwrap(), Effort::Max, Allowed::ANY).unwrap();
+        let black_first = |p: &super::Plan| p.palette.first() == Some(&[0, 0, 0, 255]);
+        assert!(plans.iter().any(|p| p.color == ColorType::Gray));
+        assert!(!plans.iter().any(black_first));
+    }
+
+    #[test]
+    fn reads_the_image_in_place() {
+        // No converted copy, which would take four times a gray image's memory.
+        for format in [PixelFormat::Gray8, PixelFormat::Rgb8, PixelFormat::GrayAlpha16] {
+            let image = Image::new(9, 5, format, &Limits::default()).unwrap();
+            let analysis = analyze(&image).unwrap();
+            assert!(matches!(analysis.source.image, super::Cow::Borrowed(_)), "{format:?}");
+        }
+    }
+
+    #[test]
     fn respects_allowed_color_types() {
         let gray = rgba(vec![10, 10, 10, 255, 20, 20, 20, 255]);
-        let plans = plans(
-            &analyze(&gray).unwrap(),
-            Effort::Max,
-            super::Allowed { gray: false, color: true },
-        );
+        let plans = plans(&analyze(&gray).unwrap(), Effort::Max, Allowed::COLOR).unwrap();
         assert!(plans.iter().all(|p| p.color != ColorType::Gray));
     }
 
@@ -539,8 +724,11 @@ mod tests {
             (0..10).flat_map(|i| if i % 2 == 0 { [255; 4] } else { [0, 0, 0, 255] }).collect();
         let image = rgba(data);
         let analysis = analyze(&image).unwrap();
-        let plan = plans(&analysis, Effort::Fast, Allowed::ANY).remove(0);
+        let plan = plans(&analysis, Effort::Fast, Allowed::ANY).unwrap().remove(0);
         assert_eq!((plan.color, plan.depth), (ColorType::Gray, 1));
-        assert_eq!(scanlines(&plan, &analysis).unwrap(), vec![0b1010_1010, 0b1000_0000]);
+        let packer = Packer::new(plan, &analysis.source).unwrap();
+        let mut rows = Vec::new();
+        packer.for_rows(0..1, &mut |row| rows.extend_from_slice(row)).unwrap();
+        assert_eq!(rows, vec![0b1010_1010, 0b1000_0000]);
     }
 }

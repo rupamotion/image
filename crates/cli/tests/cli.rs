@@ -347,3 +347,200 @@ fn writes_recompresses_and_reads_jpeg() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(std::fs::read(dir.path("out/photo.png")).unwrap().starts_with(b"\x89PNG"));
 }
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Names of the files in a directory, sorted.
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).unwrap();
+    let mut names: Vec<String> =
+        entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn keeps_every_part_of_a_name_with_dots() {
+    let dir = TempDir::new("dots");
+    std::fs::write(dir.path("a.1.ppm"), PPM).unwrap();
+    std::fs::write(dir.path("a.2.ppm"), PPM).unwrap();
+    let output =
+        rupa_image(&["convert", &dir.path("a.1.ppm"), &dir.path("a.2.ppm"), "--to", "qoi"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(names(&dir.0), ["a.1.ppm", "a.1.qoi", "a.2.ppm", "a.2.qoi"]);
+}
+
+#[test]
+fn refuses_inputs_that_share_an_output() {
+    let dir = TempDir::new("clash");
+    for name in ["a.ppm", "a.pnm", "b.ppm"] {
+        std::fs::write(dir.path(name), PPM).unwrap();
+    }
+    std::fs::write(dir.path("a.qoi"), b"keep me").unwrap();
+    let inputs = [dir.path("a.ppm"), dir.path("a.pnm"), dir.path("b.ppm")];
+    let output =
+        rupa_image(&["convert", &inputs[0], &inputs[1], &inputs[2], "--to", "qoi", "--force"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stderr(&output).matches("would also be written from").count(), 2);
+    assert_eq!(std::fs::read(dir.path("a.qoi")).unwrap(), b"keep me", "neither was written");
+    assert!(std::fs::read(dir.path("b.qoi")).unwrap().starts_with(b"qoif"), "b is unaffected");
+
+    // The same name from two directories, before the output directory exists.
+    std::fs::create_dir(dir.path("sub")).unwrap();
+    let other = if cfg!(any(windows, target_os = "macos")) { "sub/B.ppm" } else { "sub/b.ppm" };
+    std::fs::write(dir.path(other), PPM).unwrap();
+    let output = rupa_image(&[
+        "convert",
+        &dir.path("b.ppm"),
+        &dir.path(other),
+        "--to",
+        "qoi",
+        "-d",
+        &dir.path("new"),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stderr(&output).matches("would also be written from").count(), 2);
+    assert!(!std::path::Path::new(&dir.path("new")).exists());
+}
+
+#[test]
+fn never_overwrites_another_input() {
+    let dir = TempDir::new("input-clash");
+    std::fs::write(dir.path("a.ppm"), PPM).unwrap();
+    assert!(rupa_image(&["convert", &dir.path("a.ppm"), "--to", "png"]).status.success());
+    let png = std::fs::read(dir.path("a.png")).unwrap();
+    let output =
+        rupa_image(&["convert", &dir.path("a.ppm"), &dir.path("a.png"), "--to", "png", "--force"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("would"), "{}", stderr(&output));
+    assert_eq!(std::fs::read(dir.path("a.png")).unwrap(), png);
+}
+
+#[test]
+fn reports_the_size_of_every_optimized_format() {
+    let dir = TempDir::new("sizes");
+    std::fs::write(dir.path("grain.ppm"), grainy_ppm()).unwrap();
+    for (name, quality) in
+        [("a.png", None), ("b.jpg", None), ("c.webp", None), ("d.webp", Some("70"))]
+    {
+        let (source, path) = (dir.path("grain.ppm"), dir.path(name));
+        let mut args = vec!["convert", &source, "-o", &path];
+        args.extend(quality.iter().flat_map(|q| ["-q", q]));
+        assert!(rupa_image(&args).status.success(), "{name}");
+        let output = rupa_image(&["optimize", &path, "--in-place", "--json"]);
+        let text = stdout(&output);
+        assert!(text.contains("\"width\":64,\"height\":64"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_wrong_source_format_is_an_error() {
+    let dir = TempDir::new("mislabeled");
+    std::fs::write(dir.path("a.ppm"), PPM).unwrap();
+    let real = dir.path("really-png.webp");
+    let made = rupa_image(&["convert", &dir.path("a.ppm"), "--to", "png", "-o", &real]);
+    assert!(made.status.success(), "{}", stderr(&made));
+    let to = dir.path("out.webp");
+    let output = rupa_image(&["convert", &real, "--from", "webp", "--to", "webp", "-o", &to]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(!std::path::Path::new(&to).exists());
+    // Detection gets it right.
+    assert!(rupa_image(&["convert", &real, "-o", &to]).status.success());
+    assert!(std::fs::read(&to).unwrap().starts_with(b"RIFF"));
+}
+
+#[test]
+fn explains_directories_and_files_that_are_no_images() {
+    let dir = TempDir::new("messages");
+    let folder = dir.0.to_str().unwrap();
+    for args in [vec!["info", folder], vec!["optimize", folder, "--in-place"]] {
+        let output = rupa_image(&args);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).contains("is a directory"), "{}", stderr(&output));
+    }
+
+    std::fs::write(dir.path("empty.png"), b"").unwrap();
+    std::fs::write(dir.path("text.png"), b"hello").unwrap();
+    std::fs::write(dir.path("a.ppm"), PPM).unwrap();
+    assert!(rupa_image(&["convert", &dir.path("a.ppm"), "--to", "tga"]).status.success());
+    let output =
+        rupa_image(&["info", &dir.path("empty.png"), &dir.path("text.png"), &dir.path("a.tga")]);
+    let text = stdout(&output);
+    assert_eq!(text.matches("unknown format").count(), 2, "{text}");
+    assert!(text.contains(": TGA, "), "{text}");
+
+    let output = rupa_image(&["optimize", &dir.path("a.ppm"), "--in-place"]);
+    assert!(stderr(&output).contains("PNG, JPEG and WebP are"), "{}", stderr(&output));
+    let output = rupa_image(&["optimize", &dir.path("empty.png"), "--in-place"]);
+    assert!(stderr(&output).contains("the file is empty"), "{}", stderr(&output));
+}
+
+#[test]
+fn max_pixels_limits_the_input() {
+    let dir = TempDir::new("max-pixels");
+    std::fs::write(dir.path("a.ppm"), PPM).unwrap();
+    let run = |n: &str| {
+        let to = dir.path("a.qoi");
+        rupa_image(&["convert", &dir.path("a.ppm"), "-o", &to, "--force", "--max-pixels", n])
+    };
+    assert_eq!(run("1").status.code(), Some(1));
+    assert!(run("2").status.success());
+    assert_eq!(run("none").status.code(), Some(2));
+}
+
+#[test]
+fn refuses_to_replace_a_read_only_file() {
+    let dir = TempDir::new("read-only");
+    std::fs::write(dir.path("a.png"), bloated_png()).unwrap();
+    let mut permissions = std::fs::metadata(dir.path("a.png")).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(dir.path("a.png"), permissions.clone()).unwrap();
+    let output = rupa_image(&["optimize", &dir.path("a.png"), "--in-place"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("read-only"), "{}", stderr(&output));
+    assert_eq!(std::fs::read(dir.path("a.png")).unwrap(), bloated_png());
+    assert_eq!(names(&dir.0), ["a.png"], "no temporary file is left");
+    #[allow(clippy::permissions_set_readonly_false, reason = "so that Windows can delete it")]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(dir.path("a.png"), permissions).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_keeps_links_and_permissions() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let dir = TempDir::new("links");
+    std::fs::create_dir(dir.path("real")).unwrap();
+    std::fs::write(dir.path("real/a.png"), bloated_png()).unwrap();
+    let private = std::fs::Permissions::from_mode(0o640);
+    std::fs::set_permissions(dir.path("real/a.png"), private).unwrap();
+    symlink("real/a.png", dir.path("link.png")).unwrap();
+
+    let output = rupa_image(&["optimize", &dir.path("link.png"), "--in-place"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(std::fs::symlink_metadata(dir.path("link.png")).unwrap().is_symlink());
+    let target = std::fs::metadata(dir.path("real/a.png")).unwrap();
+    assert!(target.len() < u64::try_from(bloated_png().len()).unwrap());
+    assert_eq!(target.permissions().mode() & 0o777, 0o640);
+    assert_eq!(names(&dir.0.join("real")), ["a.png"]);
+
+    // A file and a link to it are one output.
+    let output =
+        rupa_image(&["optimize", &dir.path("link.png"), &dir.path("real/a.png"), "--in-place"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("would also be written from"), "{}", stderr(&output));
+
+    // A link that points nowhere is never replaced.
+    symlink("missing.qoi", dir.path("broken.qoi")).unwrap();
+    std::fs::write(dir.path("a.ppm"), PPM).unwrap();
+    let (from, to) = (dir.path("a.ppm"), dir.path("broken.qoi"));
+    for extra in [None, Some("--force")] {
+        let mut args = vec!["convert", &from, "-o", &to];
+        args.extend(extra);
+        assert_eq!(rupa_image(&args).status.code(), Some(1));
+    }
+    assert!(std::fs::symlink_metadata(&to).unwrap().is_symlink());
+}

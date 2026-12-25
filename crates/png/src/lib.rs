@@ -7,11 +7,13 @@
 
 mod chunk;
 mod decode;
+#[doc(hidden)]
 pub mod deflate;
 mod encode;
 mod filter;
 mod huffman;
 mod lossy;
+mod memory;
 mod optimize;
 mod parallel;
 mod reduce;
@@ -137,6 +139,84 @@ mod tests {
             for _ in 0..4 {
                 assert_eq!(encode(source, &options).unwrap(), first);
             }
+        }
+    }
+
+    #[test]
+    fn lossy_is_not_larger_than_lossless() {
+        // Dithering spoils a smooth pattern; the quick lossless pass alone is
+        // larger than the lossy file, the full one smaller.
+        let smooth =
+            image(PixelFormat::Rgb8, 145, 112, |x, y, c| ((x + y * 2) / (c as u32 + 1)) as u8);
+        let lossless = encode(&smooth, &Options::default()).unwrap();
+        let lossy = encode(&smooth, &Options { quality: Some(80), ..Options::default() }).unwrap();
+        assert!(lossy.len() <= lossless.len(), "{} against {}", lossy.len(), lossless.len());
+    }
+
+    fn profile(space: [u8; 4], len: usize) -> Vec<u8> {
+        let mut profile = vec![0; len];
+        profile[16..20].copy_from_slice(&space);
+        profile[36..40].copy_from_slice(b"acsp");
+        profile
+    }
+
+    #[test]
+    fn color_profiles_survive_with_a_matching_color_type() {
+        let gray8 = image(PixelFormat::Gray8, 20, 20, |x, y, _| (x * y) as u8);
+        let gray = gray8.to_pixel_format(PixelFormat::Rgba8, &Limits::default()).unwrap();
+        let color = image(PixelFormat::Rgb8, 20, 20, |x, y, c| (x * 9 + y + c as u32) as u8);
+        // The color type byte: gray types are 0 and 4.
+        let is_gray = |png: &[u8]| matches!(png[25], 0 | 4);
+        for (source, space, kept, stored_gray) in [
+            (&gray8, b"GRAY", true, true),
+            (&gray, b"GRAY", true, true),
+            (&gray8, b"RGB ", true, false),
+            (&color, b"RGB ", true, false),
+            (&color, b"GRAY", false, false),
+            (&gray, b"CMYK", false, true),
+        ] {
+            let mut source = source.clone();
+            let profile = profile(*space, 600);
+            source.set_color_profile(Some(profile.clone()));
+            for quality in [None, Some(0)] {
+                let options = Options { quality, ..Options::default() };
+                let png = encode(&source, &options).unwrap();
+                let decoded = decode(&png, &Limits::default()).unwrap();
+                assert_eq!(decoded.color_profile(), kept.then_some(&profile[..]));
+                assert_eq!(is_gray(&png), stored_gray);
+                assert!(quality.is_some() || decoded.same_pixels(&source));
+            }
+        }
+    }
+
+    #[test]
+    fn unusable_profiles_do_not_fail_the_decode() {
+        use super::chunk::{read_chunks, write_chunk};
+        let source = image(PixelFormat::Rgb8, 8, 8, |x, y, c| (x * 9 + y + c as u32) as u8);
+        let plain = encode(&source, &Options::default()).unwrap();
+        let zlib = |data: &[u8]| super::deflate::zlib(data, super::deflate::Level::Fast).unwrap();
+        let named = |data: Vec<u8>| [b"i\0\0".to_vec(), data].concat();
+        // Small limits: the profile must not count against the image.
+        let mut limits = Limits::default();
+        limits.max_alloc_bytes = 4096;
+        for (iccp, kept) in [
+            (named(zlib(&profile(*b"RGB ", 5000))), true),
+            (named(zlib(&profile(*b"GRAY", 500))), false),
+            // Expands past the cap.
+            (named(zlib(&profile(*b"RGB ", (16 << 20) + 1))), false),
+            (named(b"not zlib".to_vec()), false),
+            (Vec::new(), false),
+        ] {
+            let mut png = super::chunk::SIGNATURE.to_vec();
+            for chunk in read_chunks(&plain).unwrap() {
+                write_chunk(&mut png, chunk.kind, chunk.data).unwrap();
+                if &chunk.kind == b"IHDR" {
+                    write_chunk(&mut png, *b"iCCP", &iccp).unwrap();
+                }
+            }
+            let decoded = decode(&png, &limits).unwrap();
+            assert!(decoded.same_pixels(&source));
+            assert_eq!(decoded.color_profile().is_some(), kept);
         }
     }
 

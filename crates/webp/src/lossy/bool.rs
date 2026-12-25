@@ -8,6 +8,8 @@
     reason = "the coder's range stays within 1..=255 and its low bits within 32 bits"
 )]
 
+use rupamotion_image_core::{Error, Result};
+
 /// Writes bools, each with the probability (out of 256) that it is 0.
 #[derive(Debug)]
 pub(crate) struct BoolWriter {
@@ -24,6 +26,12 @@ impl Default for BoolWriter {
 }
 
 impl BoolWriter {
+    /// Makes room for `bytes` more, so that writing them cannot run out of
+    /// memory.
+    pub(crate) fn reserve(&mut self, bytes: usize) -> Result<()> {
+        self.out.try_reserve(bytes).map_err(|_| Error::OutOfMemory)
+    }
+
     fn carry(&mut self) {
         for byte in self.out.iter_mut().rev() {
             if *byte == 255 {

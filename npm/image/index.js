@@ -20,6 +20,7 @@ const api = createApi({
 
 export const convert = api.convert;
 export const detectFormat = api.detectFormat;
+export const dispose = api.dispose;
 export const formats = api.formats;
 export const optimize = api.optimize;
 export const version = api.version;

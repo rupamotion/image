@@ -31,7 +31,12 @@ mod tables;
 mod tokens;
 mod yuv;
 
-use rupamotion_image_core::{Effort, Error, Image, Limits, PixelFormat, Result};
+use std::borrow::Cow;
+use std::sync::OnceLock;
+
+use rupamotion_image_core::{Effort, Error, Image, Result};
+
+use crate::alloc;
 
 use bool::{BoolWriter, bit_cost};
 use dct::{fdct, fwht, idct, iwht};
@@ -45,6 +50,9 @@ use yuv::Planes;
 
 /// Largest width or height VP8 stores.
 pub(crate) const MAX_SIDE: u32 = 16_383;
+/// The first partition, which holds the headers of all macroblocks, stays
+/// below this many bytes: its size has 19 bits.
+const PARTITION_LIMIT: usize = 1 << 19;
 
 // Mode trees: a positive entry is the index of the next node, any other is
 // the negated leaf.
@@ -53,40 +61,58 @@ const UVMODE_TREE: [i8; 6] = [0, 2, -1, 4, -2, -3];
 const BMODE_TREE: [i8; 18] = [0, 2, -1, 4, -2, 6, 8, 12, -3, 10, -5, -6, -4, 14, -7, 16, -8, -9];
 const SEGMENT_TREE: [i8; 6] = [2, 4, 0, -1, -2, -3];
 
-/// The branches (probability index, bit) from the root of `tree` to `leaf`.
-fn tree_path(tree: &[i8], leaf: u8) -> Vec<(usize, bool)> {
-    fn walk(tree: &[i8], node: usize, leaf: u8, path: &mut Vec<(usize, bool)>) -> bool {
-        for bit in [false, true] {
-            let child = tree[node + usize::from(bit)];
-            path.push((node / 2, bit));
-            let found = if child > 0 {
-                walk(tree, child as usize, leaf, path)
+/// The branches (probability index, bit) from the root of a tree to each leaf.
+struct Paths(Vec<Vec<(usize, bool)>>);
+
+impl Paths {
+    fn new(tree: &[i8]) -> Self {
+        let mut paths = vec![Vec::new(); tree.len() / 2 + 1];
+        // Children come after their parents, so each node's own path is known
+        // when its turn comes.
+        let mut nodes = vec![Vec::new(); tree.len()];
+        for (i, &child) in tree.iter().enumerate() {
+            let mut path: Vec<(usize, bool)> = nodes[i & !1].clone();
+            path.push((i / 2, i % 2 == 1));
+            if child > 0 {
+                nodes[child as usize] = path;
             } else {
-                (-child) as u8 == leaf
-            };
-            if found {
-                return true;
+                paths[usize::from(child.unsigned_abs())] = path;
             }
-            path.pop();
         }
-        false
+        Self(paths)
     }
-    let mut path = Vec::new();
-    walk(tree, 0, leaf, &mut path);
-    path
+
+    fn put(&self, w: &mut BoolWriter, probs: &[u8], leaf: u8) {
+        for &(node, bit) in &self.0[usize::from(leaf)] {
+            w.put(probs[node], bit);
+        }
+    }
+
+    fn cost(&self, probs: &[u8], leaf: u8) -> u32 {
+        self.0[usize::from(leaf)].iter().map(|&(node, bit)| bit_cost(probs[node], bit)).sum()
+    }
 }
 
-fn put_tree(w: &mut BoolWriter, tree: &[i8], probs: &[u8], leaf: u8) {
-    for (node, bit) in tree_path(tree, leaf) {
-        w.put(probs[node], bit);
-    }
+/// The paths through the mode trees.
+struct Trees {
+    y: Paths,
+    uv: Paths,
+    b: Paths,
+    segment: Paths,
 }
 
-fn tree_cost(tree: &[i8], probs: &[u8], leaf: u8) -> u32 {
-    tree_path(tree, leaf).iter().map(|&(node, bit)| bit_cost(probs[node], bit)).sum()
+fn trees() -> &'static Trees {
+    static TREES: OnceLock<Trees> = OnceLock::new();
+    TREES.get_or_init(|| Trees {
+        y: Paths::new(&YMODE_TREE),
+        uv: Paths::new(&UVMODE_TREE),
+        b: Paths::new(&BMODE_TREE),
+        segment: Paths::new(&SEGMENT_TREE),
+    })
 }
 
 /// Mode costs in 1/256 bit, computed once.
+#[derive(Clone)]
 struct ModeCosts {
     y: [u32; 5],
     uv: [u32; 4],
@@ -96,20 +122,48 @@ struct ModeCosts {
 
 impl ModeCosts {
     fn new() -> Self {
+        let trees = trees();
         let mut b = Box::new([[[0_u32; 10]; 10]; 10]);
         for (above, row) in b.iter_mut().enumerate() {
             for (left, costs) in row.iter_mut().enumerate() {
                 for (mode, cost) in costs.iter_mut().enumerate() {
-                    *cost =
-                        tree_cost(&BMODE_TREE, &KEYFRAME_BPRED_MODE_PROBS[above][left], mode as u8);
+                    *cost = trees.b.cost(&KEYFRAME_BPRED_MODE_PROBS[above][left], mode as u8);
                 }
             }
         }
         Self {
-            y: std::array::from_fn(|m| tree_cost(&YMODE_TREE, &KEYFRAME_YMODE_PROBS, m as u8)),
-            uv: std::array::from_fn(|m| tree_cost(&UVMODE_TREE, &KEYFRAME_UV_MODE_PROBS, m as u8)),
+            y: std::array::from_fn(|m| trees.y.cost(&KEYFRAME_YMODE_PROBS, m as u8)),
+            uv: std::array::from_fn(|m| trees.uv.cost(&KEYFRAME_UV_MODE_PROBS, m as u8)),
             b,
         }
+    }
+
+    /// These costs with every bit weighing `weight`.
+    fn weighted(&self, weight: f32) -> Self {
+        let mut out = self.clone();
+        let blocks = out.b.iter_mut().flatten().flatten();
+        for cost in out.y.iter_mut().chain(&mut out.uv).chain(blocks) {
+            *cost = (*cost as f32 * weight) as u32;
+        }
+        out
+    }
+
+    /// What the modes of `mb` cost, with the 4×4 modes `above` and to the `left`.
+    fn of(&self, mb: &Mb, above: [u8; 4], left: [u8; 4]) -> u32 {
+        let mut cost = self.y[usize::from(mb.ymode)] + self.uv[usize::from(mb.uvmode)];
+        if mb.ymode == B {
+            for (k, &mode) in mb.bmodes.iter().enumerate() {
+                let (above, left) = mb.around(k, above, left);
+                cost += self.b[usize::from(above)][usize::from(left)][usize::from(mode)];
+            }
+        }
+        cost
+    }
+
+    /// The least a macroblock's modes can cost where no neighbor matters:
+    /// DC throughout.
+    fn least(&self) -> u32 {
+        self.y[usize::from(DC)] + self.uv[usize::from(DC)]
     }
 }
 
@@ -148,14 +202,38 @@ struct Mb {
     levels: [[i16; 16]; 25],
 }
 
+impl Mb {
+    /// The 4×4 modes above and to the left of block `k`, from those along
+    /// the edges of the macroblocks `above` and to the `left`.
+    fn around(&self, k: usize, above: [u8; 4], left: [u8; 4]) -> (u8, u8) {
+        (
+            if k < 4 { above[k] } else { self.bmodes[k - 4] },
+            if k.is_multiple_of(4) { left[k / 4] } else { self.bmodes[k - 1] },
+        )
+    }
+
+    /// The 4×4 modes along the bottom and the right edge, as context for the
+    /// macroblocks there.
+    fn edges(&self) -> ([u8; 4], [u8; 4]) {
+        if self.ymode == B {
+            let m = &self.bmodes;
+            ([m[12], m[13], m[14], m[15]], [m[3], m[7], m[11], m[15]])
+        } else {
+            ([implied_sub_mode(self.ymode); 4], [implied_sub_mode(self.ymode); 4])
+        }
+    }
+}
+
 /// Rounding biases (out of 256) of the quantizer, by DC and AC.
 const BIAS_Y1: [i32; 2] = [96, 110];
 const BIAS_Y2: [i32; 2] = [96, 108];
 const BIAS_UV: [i32; 2] = [110, 115];
 
 /// Quantizes the coefficients of one block (raster order) from scan
-/// position `first`, returning levels in scan order and the dequantized
-/// coefficients in raster order.
+/// position `first`, rounding with a dead zone. Returns levels in scan order
+/// and the dequantized coefficients in raster order. (A trellis search for
+/// the levels was tried: it lowered the squared error per byte but lost on
+/// SSIM, which smooth areas stripped of small coefficients hurt.)
 fn quantize(
     coefs: &[i32; 16],
     steps: [i32; 2],
@@ -260,7 +338,8 @@ struct State<'a> {
     recon_u: Vec<u8>,
     recon_v: Vec<u8>,
     probs: TokenProbs,
-    costs: &'a ModeCosts,
+    /// Mode costs as the search weighs them.
+    costs: Cow<'a, ModeCosts>,
     top_nz: Vec<[u8; 9]>,
     left_nz: [u8; 9],
     top_b: Vec<[u8; 4]>,
@@ -270,27 +349,6 @@ struct State<'a> {
 }
 
 impl State<'_> {
-    /// Quantizes a block, rounding with a dead zone. (A trellis search for
-    /// the levels was tried: it lowered the squared error per byte but lost
-    /// on SSIM, which smooth areas stripped of small coefficients hurt.)
-    #[allow(
-        clippy::unused_self,
-        clippy::too_many_arguments,
-        reason = "one signature for every block"
-    )]
-    fn quant(
-        &self,
-        coefs: &[i32; 16],
-        steps: [i32; 2],
-        bias: [i32; 2],
-        first: usize,
-        _t: usize,
-        _ctx: usize,
-        _lambda: f32,
-    ) -> ([i16; 16], [i32; 16]) {
-        quantize(coefs, steps, bias, first)
-    }
-
     /// The luma work area of a macroblock, as the decoder builds it.
     fn luma_ws(&self, mbx: usize, mby: usize) -> [u8; LS * 17] {
         let mut ws = [0_u8; LS * 17];
@@ -336,7 +394,8 @@ impl State<'_> {
         ws
     }
 
-    fn encode_mb(&mut self, mbx: usize, mby: usize, segment: u8, q: &Quant) -> Mb {
+    /// Codes one macroblock; with `cheapest`, in the modes that cost least.
+    fn encode_mb(&mut self, mbx: usize, mby: usize, segment: u8, q: &Quant, cheapest: bool) -> Mb {
         let stride = self.planes.y_stride();
         let mut src = [0_u8; 256];
         for y in 0..16 {
@@ -349,8 +408,9 @@ impl State<'_> {
         let left = self.left_nz;
 
         // 16×16 modes.
-        let mut best16: Option<(f32, u8, [[i16; 16]; 17], [u8; 256])> = None;
-        for mode in [DC, V, H, TM] {
+        let block_modes: &[u8] = if cheapest { &[DC] } else { &[DC, V, H, TM] };
+        let mut best16 = (f32::INFINITY, DC, [[0_i16; 16]; 17], [0_u8; 256]);
+        for &mode in block_modes {
             let mut pred = [0_u8; 256];
             predict_block(&ws, LS, 16, mode, mby > 0, mbx > 0, &mut pred);
             let mut coefs = [[0_i32; 16]; 16];
@@ -367,8 +427,7 @@ impl State<'_> {
                 coefs[b] = fdct(&diff);
                 dcs[b] = coefs[b][0];
             }
-            let y2_ctx = usize::from(top[0] + left[0]);
-            let (y2_levels, y2_deq) = self.quant(&fwht(&dcs), q.y2, BIAS_Y2, 0, 1, y2_ctx, lambda);
+            let (y2_levels, y2_deq) = quantize(&fwht(&dcs), q.y2, BIAS_Y2, 0);
             let mut dc_back = y2_deq;
             iwht(&mut dc_back);
             let mut levels = [[0_i16; 16]; 17];
@@ -382,8 +441,7 @@ impl State<'_> {
             lnz[0] = u8::from(nz);
             for b in 0..16 {
                 let (bx, by) = (b % 4, b / 4);
-                let ctx = usize::from(tnz[1 + bx] + lnz[1 + by]);
-                let (lv, mut deq) = self.quant(&coefs[b], q.y1, BIAS_Y1, 1, 0, ctx, lambda);
+                let (lv, mut deq) = quantize(&coefs[b], q.y1, BIAS_Y1, 1);
                 deq[0] = dc_back[b];
                 let mut p = [0_u8; 16];
                 for y in 0..4 {
@@ -404,8 +462,8 @@ impl State<'_> {
                 levels[b] = lv;
             }
             let score = sse(&src, &recon) as f32 + lambda * rate as f32 / 256.0;
-            if best16.as_ref().is_none_or(|b| score < b.0) {
-                best16 = Some((score, mode, levels, recon));
+            if score < best16.0 {
+                best16 = (score, mode, levels, recon);
             }
         }
 
@@ -417,8 +475,8 @@ impl State<'_> {
         let (mut tnz, mut lnz) = (top, left);
         let candidates: &[u8] =
             if self.full_search { &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9] } else { &[0, 1, 2, 3, 4, 5] };
-        let best16_score = best16.as_ref().map_or(f32::INFINITY, |b| b.0);
-        for i in 0..16 {
+        let (best16_score, mode16, levels16, recon16) = best16;
+        for i in 0..if cheapest { 0 } else { 16 } {
             let (bx, by) = (i % 4, i / 4);
             let (x0, y0) = (1 + bx * 4, 1 + by * 4);
             let above = if by == 0 { self.top_b[mbx][bx] } else { bmodes[i - 4] };
@@ -430,21 +488,21 @@ impl State<'_> {
                 }
             }
             let ctx = usize::from(tnz[1 + bx] + lnz[1 + by]);
-            let mut best: Option<(f32, u8, [i16; 16], [u8; 16], bool)> = None;
+            let mut best = (f32::INFINITY, 0, [0_i16; 16], [0_u8; 16], false);
             for &mode in candidates {
                 let pred = predict_sub(&ws4, x0, y0, mode);
                 let diff: [i32; 16] = std::array::from_fn(|k| i32::from(s[k]) - i32::from(pred[k]));
-                let (lv, deq) = self.quant(&fdct(&diff), q.y1, BIAS_Y1, 0, 3, ctx, lambda);
+                let (lv, deq) = quantize(&fdct(&diff), q.y1, BIAS_Y1, 0);
                 let rec = reconstruct(&pred, &deq);
                 let (c, nz) = block_cost(&self.probs, 3, ctx, &lv, 0);
                 let rate =
                     c + self.costs.b[usize::from(above)][usize::from(left_mode)][usize::from(mode)];
                 let score = sse(&s, &rec) as f32 + lambda * rate as f32 / 256.0;
-                if best.as_ref().is_none_or(|b| score < b.0) {
-                    best = Some((score, mode, lv, rec, nz));
+                if score < best.0 {
+                    best = (score, mode, lv, rec, nz);
                 }
             }
-            let Some((score, mode, lv, rec, nz)) = best else { break };
+            let (score, mode, lv, rec, nz) = best;
             score4 += score;
             bmodes[i] = mode;
             b_levels[i] = lv;
@@ -466,19 +524,17 @@ impl State<'_> {
             skip: false,
             levels: [[0; 16]; 25],
         };
-        let use_b = score4 < best16_score;
+        let use_b = !cheapest && score4 < best16_score;
         let recon: [u8; 256] = if use_b {
             mb.ymode = B;
             mb.bmodes = bmodes;
             mb.levels[..16].copy_from_slice(&b_levels);
             std::array::from_fn(|k| ws4[(k / 16 + 1) * LS + 1 + k % 16])
-        } else if let Some((_, mode, levels, recon)) = best16 {
-            mb.ymode = mode;
-            mb.levels[..16].copy_from_slice(&levels[..16]);
-            mb.levels[24] = levels[16];
-            recon
         } else {
-            return mb;
+            mb.ymode = mode16;
+            mb.levels[..16].copy_from_slice(&levels16[..16]);
+            mb.levels[24] = levels16[16];
+            recon16
         };
         for y in 0..16 {
             let at = (mby * 16 + y) * stride + mbx * 16;
@@ -496,8 +552,8 @@ impl State<'_> {
         }
         let ws_uv =
             [self.chroma_ws(&self.recon_u, mbx, mby), self.chroma_ws(&self.recon_v, mbx, mby)];
-        let mut best_uv: Option<(f32, u8, [[i16; 16]; 8], [[u8; 64]; 2])> = None;
-        for mode in [DC, V, H, TM] {
+        let mut best_uv = (f32::INFINITY, DC, [[0_i16; 16]; 8], [[0_u8; 64]; 2]);
+        for &mode in block_modes {
             let mut rate = self.costs.uv[usize::from(mode)];
             let mut dist = 0;
             let mut levels = [[0_i16; 16]; 8];
@@ -518,8 +574,7 @@ impl State<'_> {
                             diff[y * 4 + x] = i32::from(src_uv[p][i]) - i32::from(pred[i]);
                         }
                     }
-                    let ctx = usize::from(tnz[j + bx] + lnz[j + by]);
-                    let (lv, deq) = self.quant(&fdct(&diff), q.uv, BIAS_UV, 0, 2, ctx, lambda);
+                    let (lv, deq) = quantize(&fdct(&diff), q.uv, BIAS_UV, 0);
                     let rec = reconstruct(&pb, &deq);
                     for y in 0..4 {
                         recon[p][(by * 4 + y) * 8 + bx * 4..][..4]
@@ -535,18 +590,17 @@ impl State<'_> {
                 dist += sse(&src_uv[p], &recon[p]);
             }
             let score = dist as f32 + lambda * rate as f32 / 256.0;
-            if best_uv.as_ref().is_none_or(|b| score < b.0) {
-                best_uv = Some((score, mode, levels, recon));
+            if score < best_uv.0 {
+                best_uv = (score, mode, levels, recon);
             }
         }
-        if let Some((_, mode, levels, recon)) = best_uv {
-            mb.uvmode = mode;
-            mb.levels[16..24].copy_from_slice(&levels);
-            for (p, plane) in [&mut self.recon_u, &mut self.recon_v].into_iter().enumerate() {
-                for y in 0..8 {
-                    let at = (mby * 8 + y) * cstride + mbx * 8;
-                    plane[at..at + 8].copy_from_slice(&recon[p][y * 8..y * 8 + 8]);
-                }
+        let (_, mode, levels, recon) = best_uv;
+        mb.uvmode = mode;
+        mb.levels[16..24].copy_from_slice(&levels);
+        for (p, plane) in [&mut self.recon_u, &mut self.recon_v].into_iter().enumerate() {
+            for y in 0..8 {
+                let at = (mby * 8 + y) * cstride + mbx * 8;
+                plane[at..at + 8].copy_from_slice(&recon[p][y * 8..y * 8 + 8]);
             }
         }
         mb.skip = mb.levels.iter().all(|b| b.iter().all(|&v| v == 0));
@@ -555,14 +609,7 @@ impl State<'_> {
         let mut top_nz = self.top_nz[mbx];
         write_mb_tokens(&mut Null, &mb, &mut top_nz, &mut self.left_nz);
         self.top_nz[mbx] = top_nz;
-        if mb.ymode == B {
-            self.top_b[mbx] = [mb.bmodes[12], mb.bmodes[13], mb.bmodes[14], mb.bmodes[15]];
-            self.left_b = [mb.bmodes[3], mb.bmodes[7], mb.bmodes[11], mb.bmodes[15]];
-        } else {
-            let implied = implied_sub_mode(mb.ymode);
-            self.top_b[mbx] = [implied; 4];
-            self.left_b = [implied; 4];
-        }
+        (self.top_b[mbx], self.left_b) = mb.edges();
         mb
     }
 }
@@ -590,12 +637,14 @@ struct Frame {
 }
 
 impl Frame {
-    /// The `VP8 ` payload with loop filter `levels` (one per segment).
-    fn write(&self, levels: &[u8]) -> Result<Vec<u8>> {
+    /// The first partition, with loop filter `levels` (one per segment).
+    fn first_partition(&self, levels: &[u8]) -> Vec<u8> {
         let mut w = BoolWriter::default();
         w.literal(0, 1);
         w.literal(0, 1);
         let segments = self.quants.len();
+        let seg_probs = segment_probs(self.mbs.iter().map(|mb| mb.segment));
+        let trees = trees();
         if segments > 1 {
             w.put(128, true);
             w.put(128, true);
@@ -607,8 +656,7 @@ impl Frame {
             for s in 0..4 {
                 w.signed(i32::from(levels.get(s).copied().unwrap_or(0)), 6);
             }
-            let probs = segment_probs(&self.mbs);
-            for p in probs {
+            for p in seg_probs {
                 w.put(128, true);
                 w.literal(u32::from(p), 8);
             }
@@ -646,7 +694,6 @@ impl Frame {
             }
             None => w.literal(0, 1),
         }
-        let seg_probs = segment_probs(&self.mbs);
         let mut top_b = vec![[0_u8; 4]; self.mbw];
         let mut left_b = [0_u8; 4];
         for (i, mb) in self.mbs.iter().enumerate() {
@@ -655,37 +702,34 @@ impl Frame {
                 left_b = [0; 4];
             }
             if segments > 1 {
-                put_tree(&mut w, &SEGMENT_TREE, &seg_probs, mb.segment);
+                trees.segment.put(&mut w, &seg_probs, mb.segment);
             }
             if let Some(p) = self.skip_prob {
                 w.put(p, mb.skip);
             }
-            put_tree(&mut w, &YMODE_TREE, &KEYFRAME_YMODE_PROBS, mb.ymode);
+            trees.y.put(&mut w, &KEYFRAME_YMODE_PROBS, mb.ymode);
             if mb.ymode == B {
                 for (k, &mode) in mb.bmodes.iter().enumerate() {
-                    let above = if k < 4 { top_b[mbx][k] } else { mb.bmodes[k - 4] };
-                    let left = if k % 4 == 0 { left_b[k / 4] } else { mb.bmodes[k - 1] };
-                    put_tree(
-                        &mut w,
-                        &BMODE_TREE,
-                        &KEYFRAME_BPRED_MODE_PROBS[usize::from(above)][usize::from(left)],
-                        mode,
-                    );
+                    let (above, left) = mb.around(k, top_b[mbx], left_b);
+                    let probs = &KEYFRAME_BPRED_MODE_PROBS[usize::from(above)][usize::from(left)];
+                    trees.b.put(&mut w, probs, mode);
                 }
-                top_b[mbx] = [mb.bmodes[12], mb.bmodes[13], mb.bmodes[14], mb.bmodes[15]];
-                left_b = [mb.bmodes[3], mb.bmodes[7], mb.bmodes[11], mb.bmodes[15]];
-            } else {
-                let implied = implied_sub_mode(mb.ymode);
-                top_b[mbx] = [implied; 4];
-                left_b = [implied; 4];
             }
-            put_tree(&mut w, &UVMODE_TREE, &KEYFRAME_UV_MODE_PROBS, mb.uvmode);
+            (top_b[mbx], left_b) = mb.edges();
+            trees.uv.put(&mut w, &KEYFRAME_UV_MODE_PROBS, mb.uvmode);
         }
-        let first = w.finish();
-        let size = u32::try_from(first.len()).ok().filter(|&s| s < 1 << 19).ok_or(
-            Error::Unrepresentable { reason: "too many macroblocks for one VP8 header partition" },
-        )?;
-        let mut out = Vec::with_capacity(10 + first.len() + self.tokens.len());
+        w.finish()
+    }
+
+    /// The `VP8 ` payload with loop filter `levels` (one per segment).
+    fn write(&self, levels: &[u8]) -> Result<Vec<u8>> {
+        let first = self.first_partition(levels);
+        // `fits` has checked this.
+        if first.len() >= PARTITION_LIMIT {
+            return Err(Error::Internal { reason: "first VP8 partition too large" });
+        }
+        let size = first.len() as u32;
+        let mut out = alloc::with_capacity(10 + first.len() + self.tokens.len())?;
         let tag = (1 << 4) | (size << 5);
         out.extend_from_slice(&tag.to_le_bytes()[..3]);
         out.extend_from_slice(&[0x9d, 0x01, 0x2a]);
@@ -698,10 +742,10 @@ impl Frame {
 }
 
 /// Probabilities of the segment tree for the segments the macroblocks use.
-fn segment_probs(mbs: &[Mb]) -> [u8; 3] {
+fn segment_probs(segments: impl Iterator<Item = u8>) -> [u8; 3] {
     let mut counts = [0_u64; 4];
-    for mb in mbs {
-        counts[usize::from(mb.segment & 3)] += 1;
+    for segment in segments {
+        counts[usize::from(segment & 3)] += 1;
     }
     let prob = |zeros: u64, ones: u64| {
         let total = zeros + ones;
@@ -721,57 +765,109 @@ pub(crate) struct Settings {
     pub(crate) effort: Effort,
 }
 
-/// Encodes 8-bit RGBA pixels (alpha ignored) as a `VP8 ` payload.
+/// Encodes 8-bit RGBA pixels (alpha ignored) as a `VP8 ` payload. Sides are
+/// at most [`MAX_SIDE`].
 ///
 /// # Errors
 ///
-/// [`Error::Unrepresentable`] when a side exceeds 16383 pixels.
+/// [`Error::OutOfMemory`].
 pub(crate) fn encode(rgba: &Image, settings: Settings) -> Result<Vec<u8>> {
+    encode_within(rgba, settings, PARTITION_LIMIT)
+}
+
+/// [`encode`] with the first partition below `limit` bytes.
+fn encode_within(rgba: &Image, settings: Settings, limit: usize) -> Result<Vec<u8>> {
+    let most_bits = 8 * limit as u64;
     let (width, height) = (rgba.width(), rgba.height());
-    if width > MAX_SIDE || height > MAX_SIDE {
-        return Err(Error::Unrepresentable { reason: "lossy WebP sides are at most 16383 pixels" });
-    }
-    let sharp = !matches!(settings.effort, Effort::Fast)
-        && yuv::photographic(rgba.data(), width as usize, height as usize);
-    let planes = yuv::from_rgba(rgba.data(), width as usize, height as usize, sharp);
+    let fast = matches!(settings.effort, Effort::Fast);
+    let sharp = !fast && yuv::photographic(rgba.data(), width as usize, height as usize);
+    let planes = yuv::from_rgba(rgba.data(), width as usize, height as usize, sharp)?;
     let index = quality_to_index(settings.quality);
     let (segments, quants) = segment(&planes, index, settings.effort);
     let costs = ModeCosts::new();
-    let full_search = !matches!(settings.effort, Effort::Fast);
-    let mut mbs = run_pass(&planes, &segments, &quants, &COEFF_PROBS, &costs, full_search);
-    if !matches!(settings.effort, Effort::Fast) {
-        // Again, pricing tokens with probabilities fitted to the first pass.
-        let (probs, _) = tokens::fit(&token_stats(&mbs, planes.mbw), &COEFF_PROBS);
-        mbs = run_pass(&planes, &segments, &quants, &probs, &costs, full_search);
+    let mut coder = Coder { planes: &planes, segments, quants, costs: &costs, full_search: !fast };
+    let mut probs = COEFF_PROBS;
+    if !fast {
+        // A first pass, to price tokens with probabilities fitted to it.
+        let mbs = coder.pass(&probs, Headers::Any)?;
+        (probs, _) = tokens::fit(&token_stats(&mbs, planes.mbw), &COEFF_PROBS);
     }
-    // Probabilities fitted to the frame.
-    let (probs, updated) = tokens::fit(&token_stats(&mbs, planes.mbw), &COEFF_PROBS);
-    let skipped = mbs.iter().filter(|mb| mb.skip).count() as u64;
-    let total = mbs.len() as u64;
-    let skip_prob =
-        (skipped > 0).then(|| (((total - skipped) * 256 + total / 2) / total).clamp(1, 255) as u8);
-    let mut tw = BoolWriter::default();
-    let mut top = vec![[0_u8; 9]; planes.mbw];
-    let mut left = [0_u8; 9];
-    for (i, mb) in mbs.iter().enumerate() {
-        if i % planes.mbw == 0 {
-            left = [0; 9];
+    let levels = filter_levels(settings.effort);
+    let mbs = coder.pass(&probs, Headers::UpTo(most_bits))?;
+    if mbs.len() == planes.mbw * planes.mbh {
+        let frame = Frame::new(&planes, (width, height), &coder.quants, mbs, true)?;
+        if frame.fits(levels, limit) {
+            return best_filter(&frame, rgba, levels);
         }
-        let mut sink = tokens::Writer { out: &mut tw, probs: &probs };
-        write_mb_tokens(&mut sink, mb, &mut top[i % planes.mbw], &mut left);
     }
-    let frame = Frame {
-        width,
-        height,
-        mbs,
-        mbw: planes.mbw,
-        quants,
-        probs,
-        updated,
-        skip_prob,
-        tokens: tw.finish(),
-    };
-    best_filter(&frame, rgba, settings.effort)
+    // Only photographs of 18 megapixels and more get here: their modes must
+    // take fewer bits.
+    for percent in [97, 90, 80] {
+        let bits = most_bits.saturating_sub(FIXED_HEADER_BITS) / 100 * percent;
+        let flags = coder.leave_room(index, bits);
+        let mbs = coder.pass(&probs, Headers::Within { bits, flags })?;
+        let frame = Frame::new(&planes, (width, height), &coder.quants, mbs, flags)?;
+        if frame.fits(levels, limit) {
+            return best_filter(&frame, rgba, levels);
+        }
+    }
+    Err(Error::Internal { reason: "first VP8 partition too large" })
+}
+
+impl Frame {
+    /// The frame of `mbs`, with probabilities fitted to it; `flags` tells
+    /// whether to write which macroblocks are skipped.
+    fn new(
+        planes: &Planes,
+        (width, height): (u32, u32),
+        quants: &[Quant],
+        mut mbs: Vec<Mb>,
+        flags: bool,
+    ) -> Result<Self> {
+        if !flags {
+            for mb in &mut mbs {
+                mb.skip = false;
+            }
+        }
+        let (probs, updated) = tokens::fit(&token_stats(&mbs, planes.mbw), &COEFF_PROBS);
+        let skipped = mbs.iter().filter(|mb| mb.skip).count() as u64;
+        let total = mbs.len() as u64;
+        let skip_prob = (skipped > 0)
+            .then(|| (((total - skipped) * 256 + total / 2) / total).clamp(1, 255) as u8);
+        let mut tokens = BoolWriter::default();
+        let mut top = vec![[0_u8; 9]; planes.mbw];
+        for row in mbs.chunks(planes.mbw) {
+            // More than rows take: 400 levels per macroblock of some 25 bits.
+            tokens.reserve(planes.mbw * 1280)?;
+            let mut left = [0_u8; 9];
+            for (mb, top) in row.iter().zip(&mut top) {
+                let mut sink = tokens::Writer { out: &mut tokens, probs: &probs };
+                write_mb_tokens(&mut sink, mb, top, &mut left);
+            }
+        }
+        Ok(Self {
+            width,
+            height,
+            mbs,
+            mbw: planes.mbw,
+            quants: quants.to_vec(),
+            probs,
+            updated,
+            skip_prob,
+            tokens: tokens.finish(),
+        })
+    }
+
+    /// The loop filter levels at `factor` tenths of the quantizer indexes.
+    fn levels(&self, factor: i32) -> Vec<u8> {
+        self.quants.iter().map(|q| ((q.index * factor + 5) / 10).clamp(0, 63) as u8).collect()
+    }
+
+    /// Whether the first partition is below `limit` bytes with every one of
+    /// `factors` (ascending: the largest levels take the most bits).
+    fn fits(&self, factors: &[i32], limit: usize) -> bool {
+        factors.last().is_none_or(|&f| self.first_partition(&self.levels(f)).len() < limit)
+    }
 }
 
 /// Weight of a bit against squared error, per squared AC step (tuned on the
@@ -796,43 +892,152 @@ fn token_stats(mbs: &[Mb], mbw: usize) -> Stats {
     stats
 }
 
-/// Codes every macroblock in order, pricing tokens with `probs`.
-fn run_pass(
-    planes: &Planes,
-    segments: &[u8],
-    quants: &[Quant],
-    probs: &TokenProbs,
-    costs: &ModeCosts,
+/// About the most bits of the first partition that go to anything but
+/// macroblocks: updated token probabilities.
+const FIXED_HEADER_BITS: u64 = 8 * 1024;
+/// More bits than the modes of any macroblock take.
+const MOST_MODE_BITS: u64 = 256;
+
+/// What a pass may spend on the macroblocks' headers.
+#[derive(Clone, Copy)]
+enum Headers {
+    /// Whatever it takes.
+    Any,
+    /// The same, but the pass ends early once they exceed these bits.
+    UpTo(u64),
+    /// At most `bits` in all, with room for one skip flag each if `flags`.
+    Within { bits: u64, flags: bool },
+}
+
+/// What every pass over the macroblocks needs.
+struct Coder<'a> {
+    planes: &'a Planes,
+    segments: Vec<u8>,
+    quants: Vec<Quant>,
+    costs: &'a ModeCosts,
     full_search: bool,
-) -> Vec<Mb> {
-    let mut state = State {
-        planes,
-        recon_y: vec![0; planes.y.len()],
-        recon_u: vec![0; planes.u.len()],
-        recon_v: vec![0; planes.v.len()],
-        probs: *probs,
-        costs,
-        top_nz: vec![[0; 9]; planes.mbw],
-        left_nz: [0; 9],
-        top_b: vec![[0; 4]; planes.mbw],
-        left_b: [0; 4],
-        full_search,
-    };
-    let mut mbs = Vec::with_capacity(planes.mbw * planes.mbh);
-    for mby in 0..planes.mbh {
-        state.left_nz = [0; 9];
-        state.left_b = [0; 4];
-        for mbx in 0..planes.mbw {
-            let s = segments.get(mby * planes.mbw + mbx).copied().unwrap_or(0);
-            let q = quants
-                .get(usize::from(s))
-                .or(quants.first())
-                .copied()
-                .unwrap_or(Quant::new(0, 0, 0, 0.0));
-            mbs.push(state.encode_mb(mbx, mby, s, &q));
+}
+
+impl Coder<'_> {
+    /// Bits (in 1/256) that name the segments of all macroblocks.
+    fn segment_bits(&self) -> u64 {
+        if self.quants.len() < 2 {
+            return 0;
         }
+        let probs = segment_probs(self.segments.iter().copied());
+        let paths = &trees().segment;
+        self.segments.iter().map(|&s| u64::from(paths.cost(&probs, s))).sum()
     }
-    mbs
+
+    /// Gives up segments where they and skip flags leave too few of `bits`
+    /// for modes, at over 100 megapixels. Returns whether skip flags fit.
+    fn leave_room(&mut self, index: i32, bits: u64) -> bool {
+        let mbs = self.segments.len() as u64;
+        let least = mbs * u64::from(self.costs.least() + 256) + self.segment_bits();
+        if least < bits / 4 * 3 * 256 {
+            return true;
+        }
+        self.segments.fill(0);
+        self.quants = vec![Quant::new(index, 0, 0, LAMBDA_SCALE)];
+        false
+    }
+
+    /// Codes every macroblock in order, pricing tokens with `probs`. Gives
+    /// fewer than all where [`Headers::UpTo`] ended the pass.
+    fn pass(&self, probs: &TokenProbs, headers: Headers) -> Result<Vec<Mb>> {
+        let planes = self.planes;
+        let mut state = State {
+            planes,
+            recon_y: alloc::filled(0, planes.y.len())?,
+            recon_u: alloc::filled(0, planes.u.len())?,
+            recon_v: alloc::filled(0, planes.v.len())?,
+            probs: *probs,
+            costs: Cow::Borrowed(self.costs),
+            top_nz: vec![[0; 9]; planes.mbw],
+            left_nz: [0; 9],
+            top_b: vec![[0; 4]; planes.mbw],
+            left_b: [0; 4],
+            full_search: self.full_search,
+        };
+        let total = planes.mbw * planes.mbh;
+        let mut mbs = alloc::with_capacity(total)?;
+        // Counted in 1/256 bit from here on.
+        let mut spent = self.segment_bits();
+        let mut budget = match headers {
+            Headers::Within { bits, flags } => {
+                let flags = if flags { 256 * total as u64 } else { 0 };
+                Some(Budget::new((256 * bits).saturating_sub(spent + flags), total))
+            }
+            _ => None,
+        };
+        for mby in 0..planes.mbh {
+            state.left_nz = [0; 9];
+            state.left_b = [0; 4];
+            if let Some(budget) = &mut budget {
+                state.costs = Cow::Owned(self.costs.weighted(budget.weight()));
+            }
+            for mbx in 0..planes.mbw {
+                let s = self.segments[mby * planes.mbw + mbx];
+                let q = self.quants[usize::from(s)];
+                let cheapest = budget.as_ref().is_some_and(|b| b.is_tight(self.costs.least()));
+                let (above, left) = (state.top_b[mbx], state.left_b);
+                let mb = state.encode_mb(mbx, mby, s, &q, cheapest);
+                let bits = u64::from(self.costs.of(&mb, above, left));
+                spent += bits;
+                if let Some(budget) = &mut budget {
+                    budget.spend(bits);
+                }
+                mbs.push(mb);
+            }
+            // The estimate leaves out skip flags and more: the writer would not
+            // make less.
+            if matches!(headers, Headers::UpTo(most) if spent / 256 > most / 100 * 103) {
+                break;
+            }
+        }
+        Ok(mbs)
+    }
+}
+
+/// Spreads the bits left for modes over the macroblocks left, by weighing
+/// mode bits more in the search the faster they go.
+struct Budget {
+    left: u64,
+    mbs_left: usize,
+    weight: f32,
+    /// Bits and macroblocks since the weight was last set.
+    row: (u64, usize),
+}
+
+impl Budget {
+    fn new(bits: u64, mbs: usize) -> Self {
+        Self { left: bits, mbs_left: mbs, weight: 2.0, row: (0, 0) }
+    }
+
+    fn spend(&mut self, bits: u64) {
+        self.left = self.left.saturating_sub(bits);
+        self.mbs_left -= 1;
+        self.row.0 += bits;
+        self.row.1 += 1;
+    }
+
+    /// The weight of mode bits for the next row, from what the last one took
+    /// against what is left.
+    fn weight(&mut self) -> f32 {
+        let (bits, mbs) = std::mem::take(&mut self.row);
+        if mbs > 0 && self.mbs_left > 0 {
+            let took = bits as f32 / mbs as f32;
+            let may = (self.left as f32 / self.mbs_left as f32).max(1.0);
+            self.weight = (self.weight * (took / may).clamp(0.5, 2.0)).clamp(1.0, 4096.0);
+        }
+        self.weight
+    }
+
+    /// Whether the next macroblock must take the `least` cost for the ones
+    /// after it to have that much left.
+    fn is_tight(&self, least: u32) -> bool {
+        self.left < self.mbs_left as u64 * u64::from(least) + 256 * MOST_MODE_BITS
+    }
 }
 
 /// Activity of each macroblock: the log of the mean magnitude of its luma
@@ -908,26 +1113,27 @@ fn segment(planes: &Planes, index: i32, effort: Effort) -> (Vec<u8>, Vec<Quant>)
     (assign, quants)
 }
 
-/// The frame with the loop filter level whose decoded result is closest to
-/// the original (by SSIM).
-fn best_filter(frame: &Frame, original: &Image, effort: Effort) -> Result<Vec<u8>> {
-    // Stronger filtering suits coarser quantizers: each segment's level is
-    // its quantizer index times a factor (in tenths), searched here.
-    let factors: &[i32] = match effort {
+/// Loop filter levels to try, ascending: each segment's level is its
+/// quantizer index times a factor (in tenths), as stronger filtering suits
+/// coarser quantizers.
+fn filter_levels(effort: Effort) -> &'static [i32] {
+    match effort {
         Effort::Fast => &[4],
         Effort::Max => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12],
         _ => &[0, 2, 4, 6, 8],
-    };
-    let levels_for = |f: i32| -> Vec<u8> {
-        frame.quants.iter().map(|q| ((q.index * f + 5) / 10).clamp(0, 63) as u8).collect()
-    };
+    }
+}
+
+/// The frame with the loop filter level, by one of `factors`, whose decoded
+/// result is closest to the original (by SSIM).
+fn best_filter(frame: &Frame, original: &Image, factors: &[i32]) -> Result<Vec<u8>> {
     if let [only] = factors {
-        return frame.write(&levels_for(*only));
+        return frame.write(&frame.levels(*only));
     }
     let mut best: Option<(f64, Vec<u8>)> = None;
     let mut tried: Vec<Vec<u8>> = Vec::new();
     for &f in factors {
-        let levels = levels_for(f);
+        let levels = frame.levels(f);
         if tried.contains(&levels) {
             continue;
         }
@@ -939,7 +1145,7 @@ fn best_filter(frame: &Frame, original: &Image, effort: Effort) -> Result<Vec<u8
             crate::riff::Bitstream::Lossy { vp8: &data, alpha: None },
             crate::riff::Extras::default(),
         )?;
-        let decoded = crate::decode(&file, &Limits::UNLIMITED)?;
+        let decoded = crate::decode_own(&file)?;
         let score = rupamotion_image_metrics::ssim(original, &decoded)?;
         if best.as_ref().is_none_or(|b| score > b.0) {
             best = Some((score, data));
@@ -948,15 +1154,11 @@ fn best_filter(frame: &Frame, original: &Image, effort: Effort) -> Result<Vec<u8
     best.map(|b| b.1).ok_or(Error::Internal { reason: "no loop filter level tried" })
 }
 
-/// Pixels as 8-bit RGBA, as the encoder reads them. The color of fully
-/// transparent pixels never shows, so each takes the mean color of the
-/// visible pixels of its 8×8 block (or of the block before, when none is
-/// visible): flat areas that cost almost nothing to code.
-pub(crate) fn rgba(image: &Image) -> Result<Image> {
-    let mut rgba = image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)?;
-    if !image.has_transparency() {
-        return Ok(rgba);
-    }
+/// Prepares the 8-bit RGBA pixels of an image that has transparent ones. The
+/// color of fully transparent pixels never shows, so each takes the mean
+/// color of the visible pixels of its 8×8 block (or of the block before, when
+/// none is visible): flat areas that cost almost nothing to code.
+pub(crate) fn fill_transparent(rgba: &mut Image) {
     let (width, height) = (rgba.width() as usize, rgba.height() as usize);
     let data = rgba.data_mut();
     let mut fill = [128_u8; 3];
@@ -985,5 +1187,74 @@ pub(crate) fn rgba(image: &Image) -> Result<Image> {
             }
         }
     }
-    Ok(rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PARTITION_LIMIT, Paths, Settings, encode_within};
+    use crate::tests::image;
+    use crate::{decode, riff};
+    use rupamotion_image_core::{Effort, Image, Limits, PixelFormat};
+    use rupamotion_image_metrics::psnr;
+
+    /// Noise over a gradient: most macroblocks take 4×4 modes.
+    fn noisy(side: u32) -> Image {
+        let mut seed = 5_u32;
+        let noise: Vec<u8> = (0..side * side * 3)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (seed >> 16) as u8 % 80
+            })
+            .collect();
+        image(PixelFormat::Rgba8, side, side, move |x, y, c| {
+            if c == 3 {
+                return 255;
+            }
+            let gradient = [x, y, u32::midpoint(x, y)][c] * 170 / side;
+            gradient as u8 + noise[((y * side + x) * 3) as usize + c]
+        })
+    }
+
+    #[test]
+    fn restricts_modes_to_fit_the_first_partition() {
+        let original = noisy(400);
+        for effort in [Effort::Fast, Effort::Default] {
+            let encode = |limit: usize| {
+                let settings = Settings { quality: 75, effort };
+                let vp8 = encode_within(&original, settings, limit).unwrap();
+                let tag = u32::from_le_bytes([vp8[0], vp8[1], vp8[2], 0]);
+                let bitstream = riff::Bitstream::Lossy { vp8: &vp8, alpha: None };
+                let file = riff::write(400, 400, bitstream, riff::Extras::default()).unwrap();
+                let shown = decode(&file, &Limits::default()).unwrap();
+                ((tag >> 5) as usize, vp8.len(), psnr(&original, &shown).unwrap())
+            };
+            let (free, free_len, free_psnr) = encode(PARTITION_LIMIT);
+            // The last leaves room for little but the cheapest modes: a limit
+            // of 16383×16383 pixels, scaled down.
+            for limit in [free * 3 / 4, free * 5 / 8, 1024 + 625 * 4 / 8] {
+                let (size, len, psnr) = encode(limit);
+                assert!(size < limit, "{size} of {limit}");
+                assert!(psnr > free_psnr - 1.5 && len < free_len * 5 / 4);
+            }
+            // Nothing changes where all fits (some filter levels take a few
+            // bytes more than the one chosen).
+            assert_eq!(encode(free + 16), (free, free_len, free_psnr));
+        }
+    }
+
+    #[test]
+    fn tree_paths_lead_to_their_leaves() {
+        for tree in [&super::YMODE_TREE[..], &super::UVMODE_TREE, &super::BMODE_TREE] {
+            for (leaf, path) in Paths::new(tree).0.iter().enumerate() {
+                let mut node = 0_i8;
+                for &(at, bit) in path {
+                    let here = usize::try_from(node).unwrap();
+                    assert_eq!(at, here / 2);
+                    node = tree[here + usize::from(bit)];
+                }
+                assert_eq!(usize::from(node.unsigned_abs()), leaf);
+                assert!(node <= 0);
+            }
+        }
+    }
 }

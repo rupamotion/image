@@ -1,7 +1,10 @@
 //! PNG scanline filters (RFC 2083 §6) and strategies for choosing them.
 
-use rupamotion_image_core::{Effort, Result, buffer};
+use std::ops::Range;
 
+use rupamotion_image_core::{Effort, Error, Result, buffer};
+
+use crate::memory::try_filled;
 use crate::{deflate, parallel};
 
 /// How to choose each row's filter.
@@ -28,6 +31,18 @@ pub(crate) enum Strategy {
     Refine,
 }
 
+/// Scanlines to filter, made on demand: a layout can take far more memory
+/// than the image it was made from.
+pub(crate) trait Rows: Sync {
+    /// Bytes per row, without the filter byte.
+    fn row_len(&self) -> usize;
+    fn rows(&self) -> usize;
+    /// Distance in bytes to the same byte of the previous pixel.
+    fn distance(&self) -> usize;
+    /// Passes each of `rows`, unfiltered, to `each` in order.
+    fn for_rows(&self, rows: Range<usize>, each: &mut dyn FnMut(&[u8])) -> Result<()>;
+}
+
 /// Previous filtered rows the brute-force strategy compresses each candidate with.
 const BRUTE_CONTEXT_ROWS: usize = 4;
 /// Rows before and after each row that `Refine` compresses it with, and at
@@ -39,6 +54,8 @@ const REFINE_BYTES: usize = 16 * 1024;
 /// before each band of a larger one it refines first, to warm up.
 const REFINE_WHOLE: usize = 2 << 20;
 const REFINE_WARM_UP: usize = 8;
+/// Bytes per band when filters are chosen on all cores.
+const BAND: usize = 1 << 20;
 
 /// Strategies to try, in order of how often they win.
 pub(crate) fn strategies(low_depth_or_indexed: bool, effort: Effort) -> Vec<Strategy> {
@@ -76,18 +93,33 @@ fn paeth(left: u8, up: u8, up_left: u8) -> u8 {
 
 /// Filters `row` with filter type `kind` into `out`.
 fn filter_row(kind: u8, row: &[u8], prev: &[u8], distance: usize, out: &mut [u8]) {
-    let zeros = std::iter::repeat_n(&0_u8, distance);
-    let lefts = zeros.clone().chain(row.iter());
-    let up_lefts = zeros.chain(prev.iter());
-    let neighbors = row.iter().zip(prev).zip(lefts.zip(up_lefts));
-    for (dst, ((&x, &up), (&left, &up_left))) in out.iter_mut().zip(neighbors) {
-        *dst = match kind {
-            1 => x.wrapping_sub(left),
-            2 => x.wrapping_sub(up),
-            3 => x.wrapping_sub(left.midpoint(up)),
-            4 => x.wrapping_sub(paeth(left, up, up_left)),
-            _ => x,
-        };
+    match kind {
+        1 => subtract(row, prev, distance, out, |left, _, _| left),
+        2 => subtract(row, prev, distance, out, |_, up, _| up),
+        3 => subtract(row, prev, distance, out, |left, up, _| left.midpoint(up)),
+        4 => subtract(row, prev, distance, out, paeth),
+        _ => subtract(row, prev, distance, out, |_, _, _| 0),
+    }
+}
+
+/// Subtracts from each byte what `predict` makes of the bytes to the left,
+/// above and above left. One loop per filter type, without lookups at the
+/// row's start, so that the compiler can vectorize it.
+fn subtract(
+    row: &[u8],
+    prev: &[u8],
+    distance: usize,
+    out: &mut [u8],
+    predict: impl Fn(u8, u8, u8) -> u8,
+) {
+    let (out_first, out_rest) = out.split_at_mut(distance.min(out.len()));
+    for ((dst, &x), &up) in out_first.iter_mut().zip(row).zip(prev) {
+        *dst = x.wrapping_sub(predict(0, up, 0));
+    }
+    let current = row.iter().skip(distance).zip(prev.iter().skip(distance));
+    let before = row.iter().zip(prev);
+    for ((dst, (&x, &up)), (&left, &up_left)) in out_rest.iter_mut().zip(current).zip(before) {
+        *dst = x.wrapping_sub(predict(left, up, up_left));
     }
 }
 
@@ -122,20 +154,37 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Result<Self> {
-        let mut seen = Vec::new();
-        seen.try_reserve_exact(1024).map_err(|_| rupamotion_image_core::Error::OutOfMemory)?;
-        seen.resize(1024, 0);
-        let mut counts = Vec::new();
-        counts.try_reserve_exact(65536).map_err(|_| rupamotion_image_core::Error::OutOfMemory)?;
-        counts.resize(65536, 0);
         Ok(Self {
-            seen,
-            counts,
+            seen: try_filled(0, 1024)?,
+            counts: try_filled(0, 65536)?,
             touched: Vec::new(),
             context: Vec::new(),
             trial: Vec::new(),
             scorer: deflate::ContextScorer::new(),
         })
+    }
+
+    /// The filter type `strategy` picks for the next row, given the row
+    /// filtered with each type.
+    fn pick(&mut self, strategy: Strategy, candidates: [&[u8]; 5]) -> u8 {
+        let mut best = (f64::MAX, 0_u8, candidates[0]);
+        for (kind, candidate) in (0_u8..).zip(candidates) {
+            #[allow(clippy::cast_precision_loss, reason = "a sum used as a score")]
+            let score = match strategy {
+                Strategy::MinSum => min_sum_score(candidate) as f64,
+                Strategy::Bigrams => self.distinct_pairs(candidate),
+                Strategy::BigEnt => self.pair_entropy(candidate),
+                Strategy::Brute => self.compressed_after_context(kind, candidate),
+                _ => entropy_score(candidate),
+            };
+            if score < best.0 {
+                best = (score, kind, candidate);
+            }
+        }
+        if strategy == Strategy::Brute {
+            self.remember(best.1, best.2);
+        }
+        best.1
     }
 
     fn distinct_pairs(&mut self, bytes: &[u8]) -> f64 {
@@ -184,10 +233,10 @@ impl Scratch {
         self.scorer.bits_with(&self.trial)
     }
 
-    fn remember(&mut self, kind: u8, bytes: &[u8], row_len: usize) {
+    fn remember(&mut self, kind: u8, bytes: &[u8]) {
         self.context.push(kind);
         self.context.extend_from_slice(bytes);
-        let keep = BRUTE_CONTEXT_ROWS.saturating_mul(row_len.saturating_add(1));
+        let keep = BRUTE_CONTEXT_ROWS.saturating_mul(bytes.len().saturating_add(1));
         let excess = self.context.len().saturating_sub(keep);
         self.context.drain(..excess);
         self.scorer.set_context(&self.context);
@@ -219,28 +268,32 @@ struct Candidates {
 }
 
 impl AllFilters {
-    pub(crate) fn new(raw: &[u8], row_len: usize, distance: usize) -> Result<Self> {
-        let rows = raw.len().checked_div(row_len).unwrap_or(0);
+    pub(crate) fn new(source: &impl Rows) -> Result<Self> {
+        let (row_len, rows) = (source.row_len(), source.rows());
+        let mut raw = buffer::try_with_capacity(row_len.saturating_mul(rows))?;
+        source.for_rows(0..rows, &mut |row| raw.extend_from_slice(row))?;
+        let zero_row = buffer::try_zeroed(row_len)?;
         // One filter type per core: rows only depend on the raw row above.
-        let by_type = parallel::map(&[0_u8, 1, 2, 3, 4], |&kind| {
+        let filtered = parallel::map(&[1_u8, 2, 3, 4], |&kind| {
             let mut filtered = buffer::try_zeroed(raw.len())?;
-            let zero_row = buffer::try_zeroed(row_len)?;
             let mut prev: &[u8] = &zero_row;
             let rows_in = raw.chunks_exact(row_len.max(1));
             for (row, dst) in rows_in.zip(filtered.chunks_exact_mut(row_len.max(1))) {
-                filter_row(kind, row, prev, distance, dst);
+                filter_row(kind, row, prev, source.distance(), dst);
                 prev = row;
             }
             Ok(filtered)
         });
-        let by_type = by_type.into_iter().collect::<Result<Vec<_>>>()?;
+        let filtered = filtered.into_iter().collect::<Result<Vec<_>>>()?;
+        // Type 0 leaves the rows as they are.
+        let by_type = std::iter::once(raw).chain(filtered).collect();
         Ok(Self { row_len, rows, by_type })
     }
 
-    fn row(&self, kind: u8, r: usize) -> &[u8] {
+    fn row(&self, kind: usize, r: usize) -> &[u8] {
         let at = r.saturating_mul(self.row_len);
         self.by_type
-            .get(usize::from(kind))
+            .get(kind)
             .and_then(|f| f.get(at..at.saturating_add(self.row_len)))
             .unwrap_or_default()
     }
@@ -253,29 +306,8 @@ impl AllFilters {
             _ => {}
         }
         let mut scratch = Scratch::new()?;
-        let mut choices = Vec::with_capacity(self.rows);
-        for r in 0..self.rows {
-            let mut best = (f64::MAX, 0_u8);
-            for kind in 0..5_u8 {
-                let candidate = self.row(kind, r);
-                #[allow(clippy::cast_precision_loss, reason = "a sum used as a score")]
-                let score = match strategy {
-                    Strategy::MinSum => min_sum_score(candidate) as f64,
-                    Strategy::Bigrams => scratch.distinct_pairs(candidate),
-                    Strategy::BigEnt => scratch.pair_entropy(candidate),
-                    Strategy::Brute => scratch.compressed_after_context(kind, candidate),
-                    _ => entropy_score(candidate),
-                };
-                if score < best.0 {
-                    best = (score, kind);
-                }
-            }
-            if strategy == Strategy::Brute {
-                scratch.remember(best.1, self.row(best.1, r), self.row_len);
-            }
-            choices.push(best.1);
-        }
-        Ok(choices)
+        let pick = |r| scratch.pick(strategy, std::array::from_fn(|kind| self.row(kind, r)));
+        Ok((0..self.rows).map(pick).collect())
     }
 
     /// `Refine`'s choices: see [`Strategy::Refine`].
@@ -351,7 +383,7 @@ impl AllFilters {
                 for (kind, trial) in (0..5_u8).zip(&mut row.trials) {
                     trial.clear();
                     trial.push(kind);
-                    trial.extend_from_slice(self.row(kind, r));
+                    trial.extend_from_slice(self.row(usize::from(kind), r));
                     let limit = trial.len().saturating_add(REFINE_BYTES / 2);
                     for q in r.saturating_add(1)..after {
                         self.push_row(trial, &choices, q);
@@ -369,84 +401,137 @@ impl AllFilters {
     fn push_row(&self, out: &mut Vec<u8>, choices: &[u8], q: usize) {
         let kind = choices.get(q).copied().unwrap_or(0);
         out.push(kind);
-        out.extend_from_slice(self.row(kind, q));
+        out.extend_from_slice(self.row(usize::from(kind), q));
     }
 
-    /// The filtered stream for per-row `choices`, each row prefixed with its type byte.
-    pub(crate) fn assemble(&self, choices: &[u8]) -> Result<Vec<u8>> {
-        let mut out =
-            buffer::try_with_capacity(self.rows.saturating_mul(self.row_len.saturating_add(1)))?;
-        for (r, &kind) in choices.iter().enumerate() {
-            out.push(kind);
-            out.extend_from_slice(self.row(kind, r));
+    /// Bytes `range` of the filtered stream for per-row `choices`, each row
+    /// prefixed with its type byte.
+    pub(crate) fn stream(&self, choices: &[u8], range: Range<usize>) -> Result<Vec<u8>> {
+        let (rows, mut out) = lines(range.clone(), self.row_len, self.rows)?;
+        let first = rows.start;
+        for r in rows {
+            self.push_row(&mut out, choices, r);
         }
-        Ok(out)
+        Ok(cut(out, &range, first, self.row_len))
     }
 }
 
-/// Filters every row, prefixing each with its filter type byte.
-pub(crate) fn apply(
-    raw: &[u8],
-    row_len: usize,
-    distance: usize,
-    strategy: Strategy,
-) -> Result<Vec<u8>> {
-    let rows = raw.len().checked_div(row_len).unwrap_or(0);
-    let mut out = buffer::try_with_capacity(raw.len().saturating_add(rows))?;
-    let zero_row = buffer::try_zeroed(row_len)?;
-    let mut candidates: Vec<Vec<u8>> = match strategy {
-        Strategy::Fixed(_) => vec![buffer::try_zeroed(row_len)?],
-        _ => (0..5).map(|_| buffer::try_zeroed(row_len)).collect::<Result<_>>()?,
+/// The rows that hold bytes `range` of a filtered stream, and an empty buffer
+/// for them with their type bytes.
+fn lines(range: Range<usize>, row_len: usize, rows: usize) -> Result<(Range<usize>, Vec<u8>)> {
+    let line = row_len.saturating_add(1);
+    let first = range.start.checked_div(line).unwrap_or(0).min(rows);
+    let last = range.end.div_ceil(line).min(rows);
+    let len = last.saturating_sub(first).saturating_mul(line);
+    Ok((first..last, buffer::try_with_capacity(len)?))
+}
+
+/// Cuts whole lines, from row `first` on, down to bytes `range` of the stream.
+fn cut(mut lines: Vec<u8>, range: &Range<usize>, first: usize, row_len: usize) -> Vec<u8> {
+    let skip = range.start.saturating_sub(first.saturating_mul(row_len.saturating_add(1)));
+    lines.drain(..skip.min(lines.len()));
+    lines.truncate(range.len());
+    lines
+}
+
+/// The filter type `strategy` picks for each row, filtering rows as it goes:
+/// for images too large for [`AllFilters`]. `Refine` needs every row filtered
+/// every way at once; here it chooses as `BigEnt` does.
+pub(crate) fn choose(source: &impl Rows, strategy: Strategy) -> Result<Vec<u8>> {
+    let strategy = match strategy {
+        Strategy::Fixed(kind) => return try_filled(kind, source.rows()),
+        Strategy::Refine => Strategy::BigEnt,
+        strategy => strategy,
     };
-    // Refining needs every row filtered every way at once; without that
-    // (images too large to hold it), it chooses as `BigEnt` does.
-    let strategy = if strategy == Strategy::Refine { Strategy::BigEnt } else { strategy };
-    let mut scratch = match strategy {
-        Strategy::Bigrams | Strategy::BigEnt | Strategy::Brute => Some(Scratch::new()?),
-        _ => None,
-    };
-    let mut prev: &[u8] = &zero_row;
-    for row in raw.chunks_exact(row_len.max(1)) {
-        let (kind, index) = if let Strategy::Fixed(kind) = strategy {
-            if let Some(buf) = candidates.first_mut() {
-                filter_row(kind, row, prev, distance, buf);
-            }
-            (kind, 0)
-        } else {
-            for (kind, buf) in (0_u8..).zip(candidates.iter_mut()) {
-                filter_row(kind, row, prev, distance, buf);
-            }
-            let mut best = (f64::MAX, 0);
-            for (kind, candidate) in (0_u8..).zip(&candidates) {
-                #[allow(clippy::cast_precision_loss, reason = "a sum used as a score")]
-                let score = match (strategy, scratch.as_mut()) {
-                    (Strategy::MinSum, _) => min_sum_score(candidate) as f64,
-                    (Strategy::Bigrams, Some(s)) => s.distinct_pairs(candidate),
-                    (Strategy::BigEnt, Some(s)) => s.pair_entropy(candidate),
-                    (Strategy::Brute, Some(s)) => s.compressed_after_context(kind, candidate),
-                    _ => entropy_score(candidate),
-                };
-                if score < best.0 {
-                    best = (score, usize::from(kind));
-                }
-            }
-            (u8::try_from(best.1).unwrap_or(0), best.1)
-        };
-        let chosen = candidates.get(index).map_or(row, Vec::as_slice);
-        out.push(kind);
-        out.extend_from_slice(chosen);
-        if let (Strategy::Brute, Some(s)) = (strategy, scratch.as_mut()) {
-            s.remember(kind, chosen, row_len);
-        }
-        prev = row;
+    let (row_len, rows) = (source.row_len(), source.rows());
+    let band = match strategy {
+        // Each choice depends on the ones before.
+        Strategy::Brute => rows,
+        _ => BAND.checked_div(row_len).unwrap_or(rows),
     }
-    Ok(out)
+    .max(1);
+    let starts: Vec<usize> = (0..rows).step_by(band).collect();
+    let bands = parallel::map(&starts, |&start| {
+        let end = start.saturating_add(band).min(rows);
+        let mut scratch = Scratch::new()?;
+        let mut choices = buffer::try_with_capacity(end.saturating_sub(start))?;
+        let mut filtered = buffer::try_zeroed(row_len.checked_mul(5).ok_or(Error::OutOfMemory)?)?;
+        with_previous(source, start..end, |row, prev| {
+            let mut candidates = [&[][..]; 5];
+            let buffers = filtered.chunks_exact_mut(row_len.max(1));
+            for ((kind, buffer), slot) in (0_u8..).zip(buffers).zip(&mut candidates) {
+                filter_row(kind, row, prev, source.distance(), buffer);
+                *slot = buffer;
+            }
+            choices.push(scratch.pick(strategy, candidates));
+        })?;
+        Ok(choices)
+    });
+    Ok(bands.into_iter().collect::<Result<Vec<_>>>()?.concat())
+}
+
+/// Bytes `range` of the filtered stream for per-row `choices`, each row
+/// prefixed with its type byte, filtering only the rows it takes.
+pub(crate) fn stream(source: &impl Rows, choices: &[u8], range: Range<usize>) -> Result<Vec<u8>> {
+    let row_len = source.row_len();
+    let (rows, mut out) = lines(range.clone(), row_len, source.rows())?;
+    let first = rows.start;
+    let mut filtered = buffer::try_zeroed(row_len)?;
+    let mut kinds = choices.iter().skip(first);
+    with_previous(source, rows, |row, prev| {
+        let kind = kinds.next().copied().unwrap_or(0);
+        filter_row(kind, row, prev, source.distance(), &mut filtered);
+        out.push(kind);
+        out.extend_from_slice(&filtered);
+    })?;
+    Ok(cut(out, &range, first, row_len))
+}
+
+/// Passes each of `rows` to `each` with the row before it (zeros before the first).
+fn with_previous(
+    source: &impl Rows,
+    rows: Range<usize>,
+    mut each: impl FnMut(&[u8], &[u8]),
+) -> Result<()> {
+    let mut prev = buffer::try_zeroed(source.row_len())?;
+    // The row before the first is read for its bytes only.
+    let mut warm_up = rows.start > 0;
+    source.for_rows(rows.start.saturating_sub(1)..rows.end, &mut |row| {
+        if !std::mem::take(&mut warm_up) {
+            each(row, &prev);
+        }
+        prev.copy_from_slice(row);
+    })
 }
 
 #[cfg(test)]
 #[allow(clippy::arithmetic_side_effects, clippy::cast_possible_truncation, clippy::manual_midpoint)]
 mod tests {
-    use super::{Strategy, apply, paeth};
+    use super::{AllFilters, Rows, Strategy, choose, paeth, stream};
+    use rupamotion_image_core::Result;
+
+    /// Scanlines held in memory: bytes, row length, filter distance.
+    struct Raw<'a>(&'a [u8], usize, usize);
+
+    impl Rows for Raw<'_> {
+        fn row_len(&self) -> usize {
+            self.1
+        }
+        fn rows(&self) -> usize {
+            self.0.len() / self.1
+        }
+        fn distance(&self) -> usize {
+            self.2
+        }
+        fn for_rows(
+            &self,
+            rows: std::ops::Range<usize>,
+            each: &mut dyn FnMut(&[u8]),
+        ) -> Result<()> {
+            self.0.chunks(self.1).take(rows.end).skip(rows.start).for_each(each);
+            Ok(())
+        }
+    }
 
     /// Reverses the filters, as a decoder does.
     fn unfilter(filtered: &[u8], row_len: usize, distance: usize) -> Vec<u8> {
@@ -489,7 +574,9 @@ mod tests {
                 Strategy::Fixed(4),
             ];
             for strategy in strategies {
-                let filtered = apply(&raw, 12, distance, strategy).unwrap();
+                let source = Raw(&raw, 12, distance);
+                let choices = choose(&source, strategy).unwrap();
+                let filtered = stream(&source, &choices, 0..13 * 9).unwrap();
                 assert_eq!(filtered.len(), raw.len() + 9);
                 assert_eq!(
                     unfilter(&filtered, 12, distance),
@@ -503,7 +590,8 @@ mod tests {
     #[test]
     fn precomputed_filters_match_direct_filtering() {
         let raw: Vec<u8> = (0..16 * 7).map(|i: u32| ((i * 53) ^ (i / 16 * 7)) as u8).collect();
-        let all = super::AllFilters::new(&raw, 16, 3).unwrap();
+        let source = Raw(&raw, 16, 3);
+        let all = AllFilters::new(&source).unwrap();
         let strategies = [
             Strategy::Bigrams,
             Strategy::BigEnt,
@@ -513,12 +601,27 @@ mod tests {
             Strategy::Fixed(3),
         ];
         for strategy in strategies {
-            let direct = apply(&raw, 16, 3, strategy).unwrap();
-            assert_eq!(
-                all.assemble(&all.choose(strategy).unwrap()).unwrap(),
-                direct,
-                "{strategy:?}"
-            );
+            let choices = choose(&source, strategy).unwrap();
+            assert_eq!(all.choose(strategy).unwrap(), choices, "{strategy:?}");
+            let whole = stream(&source, &choices, 0..17 * 7).unwrap();
+            // Any part of the stream, on row borders or not.
+            for range in [0..17 * 7, 0..1, 16..18, 17..51, 40..100, 118..119] {
+                let part = &whole[range.clone()];
+                assert_eq!(stream(&source, &choices, range.clone()).unwrap(), part);
+                assert_eq!(all.stream(&choices, range).unwrap(), part);
+            }
+        }
+    }
+
+    #[test]
+    fn choices_do_not_depend_on_bands() {
+        // Rows of 64 KiB: more than one band.
+        let raw: Vec<u8> =
+            (0..(40 << 16)).map(|i: u32| (i.wrapping_mul(2_654_435_761) >> 25) as u8).collect();
+        let source = Raw(&raw, 1 << 16, 4);
+        let all = AllFilters::new(&source).unwrap();
+        for strategy in [Strategy::MinSum, Strategy::BigEnt] {
+            assert_eq!(choose(&source, strategy).unwrap(), all.choose(strategy).unwrap());
         }
     }
 
@@ -527,10 +630,10 @@ mod tests {
         let raw: Vec<u8> =
             (0..24 * 40).map(|i: u32| ((i * 29) ^ (i / 24 * 13) ^ (i / 7)) as u8).collect();
         for distance in [1, 3] {
-            let all = super::AllFilters::new(&raw, 24, distance).unwrap();
+            let all = AllFilters::new(&Raw(&raw, 24, distance)).unwrap();
             let choices = all.choose(Strategy::Refine).unwrap();
             assert_eq!(choices.len(), 40);
-            let filtered = all.assemble(&choices).unwrap();
+            let filtered = all.stream(&choices, 0..25 * 40).unwrap();
             assert_eq!(unfilter(&filtered, 24, distance), raw, "distance {distance}");
         }
     }

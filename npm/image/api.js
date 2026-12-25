@@ -10,17 +10,48 @@ import { FORMATS, MODULES, VERSION } from "./wasm/formats.js";
 /** Quality used by lossy mode when none is given. */
 const DEFAULT_QUALITY = 80;
 
+const EFFORTS = new Set(["fast", "default", "max"]);
+
+/** `maxPixels` travels as a u32; no format here can hold more pixels anyway. */
+const LARGEST_MAX_PIXELS = 0xffff_ffff;
+
+/**
+ * Checks the options that `convert` and `optimize` share. `null` counts as not
+ * given, for options and for each of their fields.
+ *
+ * @param {{ effort?: string | null, mode?: string | null, quality?: number | null,
+ *   maxPixels?: number | null } | null | undefined} options
+ */
+function checkOptions(options) {
+  if (options !== undefined && typeof options !== "object") {
+    throw new TypeError("options must be an object");
+  }
+  const { effort, maxPixels } = options ?? {};
+  if (effort != null && !EFFORTS.has(effort)) {
+    throw new TypeError(`unknown effort "${effort}"; use "fast", "default" or "max"`);
+  }
+  if (maxPixels != null && !(Number.isSafeInteger(maxPixels) && maxPixels > 0)) {
+    throw new RangeError("maxPixels must be a whole number above 0");
+  }
+  return {
+    effort: effort ?? undefined,
+    quality: lossyQuality(options ?? {}),
+    maxPixels: maxPixels == null ? undefined : Math.min(maxPixels, LARGEST_MAX_PIXELS),
+  };
+}
+
 /**
  * The quality to pass to WebAssembly: a number in lossy mode, `undefined` in
  * lossless mode. `quality` alone implies lossy mode.
  *
- * @param {{ mode?: string, quality?: number }} options
+ * @param {{ mode?: string | null, quality?: number | null }} options
  * @returns {number | undefined}
  */
 function lossyQuality(options) {
-  const mode = options.mode ?? (options.quality === undefined ? "lossless" : "lossy");
+  const given = options.quality ?? undefined;
+  const mode = options.mode ?? (given === undefined ? "lossless" : "lossy");
   if (mode === "lossless") {
-    if (options.quality !== undefined) {
+    if (given !== undefined) {
       throw new TypeError('quality only applies with mode "lossy"');
     }
     return undefined;
@@ -28,7 +59,7 @@ function lossyQuality(options) {
   if (mode !== "lossy") {
     throw new TypeError(`unknown mode "${mode}"; use "lossless" or "lossy"`);
   }
-  const quality = options.quality ?? DEFAULT_QUALITY;
+  const quality = given ?? DEFAULT_QUALITY;
   if (!Number.isInteger(quality) || quality < 0 || quality > 100) {
     throw new RangeError("quality must be a whole number from 0 to 100");
   }
@@ -54,85 +85,125 @@ const FALLBACK_MODULE = "basic";
 
 /**
  * @typedef {{
- *   default: (options: { module_or_path: unknown }) => Promise<unknown>,
+ *   (options: { module_or_path: unknown }): Promise<unknown>,
  *   detectFormat: (bytes: Uint8Array) => string | undefined,
- *   convert: (bytes: Uint8Array, to: string, from?: string, effort?: string, quality?: number) => Uint8Array,
- *   optimize: (bytes: Uint8Array, effort?: string, keepMetadata?: boolean, quality?: number) => Uint8Array,
- *   decodeRaw: (bytes: Uint8Array, from: string) => Uint8Array,
+ *   convert: (bytes: Uint8Array, to: string, from?: string, effort?: string, quality?: number, maxPixels?: number) => Uint8Array,
+ *   optimize: (bytes: Uint8Array, effort?: string, keepMetadata?: boolean, quality?: number, maxPixels?: number) => Uint8Array,
+ *   decodeRaw: (bytes: Uint8Array, from: string, maxPixels?: number) => Uint8Array,
  *   encodeRaw: (raw: Uint8Array, to: string, effort?: string, quality?: number) => Uint8Array,
- * }} WasmModule
+ * }} WasmModule a WebAssembly module: a function that starts it, with its exports
+ *
+ * @typedef {{ module: WasmModule, trapped: boolean }} Instance a started module
+ * @typedef {Map<string, Promise<Instance>>} Cache instances by module name
  */
 
 /**
- * @param {Record<string, () => Promise<[WasmModule, unknown]>>} modules for each
- *   module name, its wasm-bindgen glue and what its init accepts
+ * @param {Record<string, () => Promise<[{ create: () => WasmModule }, unknown]>>} modules
+ *   for each module name, its generated file in wasm/ and what starting it accepts
  */
 export function createApi(modules) {
-  /** @type {Map<string, Promise<WasmModule>>} */
-  const loaded = new Map();
+  /**
+   * Every call keeps the cache it started with. So `dispose` can put a new one
+   * here at any time: the old instances are freed after the last call that
+   * uses them.
+   * @type {Cache}
+   */
+  let current = new Map();
 
-  /** @param {string} name */
-  function load(name) {
-    let ready = loaded.get(name);
-    if (!ready) {
-      const loader = modules[name];
-      if (!loader) return Promise.reject(new Error(`no WebAssembly module "${name}"`));
-      ready = loader().then(async ([glue, source]) => {
-        await glue.default({ module_or_path: source });
-        return glue;
-      });
-      // Allow a retry, for example after a network hiccup.
-      ready.catch(() => loaded.delete(name));
-      loaded.set(name, ready);
-    }
+  /** @param {Cache} cache @param {string} name */
+  function load(cache, name) {
+    const existing = cache.get(name);
+    if (existing) return existing;
+    const loader = modules[name];
+    if (!loader) return Promise.reject(new Error(`no WebAssembly module "${name}"`));
+    const ready = loader().then(async ([file, source]) => {
+      const module = file.create();
+      await module({ module_or_path: source });
+      return { module, trapped: false };
+    });
+    cache.set(name, ready);
+    // Allow a retry, for example after a network hiccup.
+    ready.catch(() => cache.delete(name));
     return ready;
   }
 
-  /** @param {Uint8Array} bytes */
-  async function detect(bytes) {
+  /**
+   * Runs `work` on an instance of a module. Rust reports failures as plain `Error`s.
+   * Anything else, such as running out of memory, stopped the instance halfway:
+   * it is not used again.
+   *
+   * @template T
+   * @param {Cache} cache
+   * @param {string} name
+   * @param {(module: WasmModule) => T} work
+   * @returns {Promise<T>}
+   */
+  async function run(cache, name, work) {
+    const instance = await load(cache, name);
+    // Another call may have broken it while this one waited.
+    if (instance.trapped) return run(cache, name, work);
+    try {
+      return work(instance.module);
+    } catch (error) {
+      if (error?.constructor === Error) throw error;
+      instance.trapped = true;
+      cache.delete(name);
+      throw new Error(`the image needs too much memory, or this is a bug (${error?.message})`, {
+        cause: error,
+      });
+    }
+  }
+
+  /** @param {Cache} cache @param {Uint8Array} bytes */
+  async function detect(cache, bytes) {
     const hint = SIGNATURES.find(([, start]) => start.every((b, i) => bytes[i] === b));
-    const module = (hint && MODULES[hint[0]]) || FALLBACK_MODULE;
-    return (await load(module)).detectFormat(bytes) ?? null;
+    const name = (hint && MODULES[hint[0]]) || FALLBACK_MODULE;
+    return (await run(cache, name, (module) => module.detectFormat(bytes))) ?? null;
   }
 
   return {
     async detectFormat(bytes) {
-      return detect(toBytes(bytes));
+      return detect(current, toBytes(bytes));
     },
-    async convert(bytes, to, options = {}) {
+    async convert(bytes, to, options) {
+      const cache = current;
       const input = toBytes(bytes);
-      const quality = lossyQuality(options);
+      const { effort, quality, maxPixels } = checkOptions(options);
       const target = parseFormat(to);
       if (quality !== undefined && !LOSSY_TARGETS.has(target.id)) {
         throw new Error("lossy mode applies to PNG, JPEG and WebP output");
       }
-      const source = options.from ? parseFormat(options.from) : byId(await detect(input));
+      const from = options?.from;
+      const source = from == null ? byId(await detect(cache, input)) : parseFormat(from);
       if (!source) throw new Error("unknown image format");
       if (!source.decode) throw new Error(`reading ${source.name} is not supported yet`);
       if (!target.encode) throw new Error(`writing ${target.name} is not supported yet`);
-      const effort = options.effort ?? undefined;
-      const [reader, writer] = await Promise.all([
-        load(MODULES[source.id]),
-        load(MODULES[target.id]),
-      ]);
-      if (reader === writer) return reader.convert(input, target.id, source.id, effort, quality);
-      return writer.encodeRaw(reader.decodeRaw(input, source.id), target.id, effort, quality);
+      const [reader, writer] = [MODULES[source.id], MODULES[target.id]];
+      if (reader === writer) {
+        return run(cache, reader, (module) =>
+          module.convert(input, target.id, source.id, effort, quality, maxPixels),
+        );
+      }
+      // Load both at once; `run` reports a failure.
+      load(cache, writer).catch(() => {});
+      const raw = await run(cache, reader, (module) =>
+        module.decodeRaw(input, source.id, maxPixels),
+      );
+      return run(cache, writer, (module) => module.encodeRaw(raw, target.id, effort, quality));
     },
-    async optimize(bytes, options = {}) {
+    async optimize(bytes, options) {
+      const cache = current;
       const input = toBytes(bytes);
-      const quality = lossyQuality(options);
-      const format = byId(await detect(input));
+      const { effort, quality, maxPixels } = checkOptions(options);
+      const format = byId(await detect(cache, input));
       if (!format?.optimize) {
         throw new Error(
           `optimizing ${format?.name ?? "this format"} is not supported yet; PNG, JPEG and WebP are`,
         );
       }
-      const module = await load(MODULES[format.id]);
-      return module.optimize(
-        input,
-        options.effort ?? undefined,
-        options.keepMetadata ?? false,
-        quality,
+      const keepMetadata = options?.keepMetadata ?? false;
+      return run(cache, MODULES[format.id], (module) =>
+        module.optimize(input, effort, keepMetadata, quality, maxPixels),
       );
     },
     async formats() {
@@ -140,6 +211,9 @@ export function createApi(modules) {
     },
     async version() {
       return VERSION;
+    },
+    dispose() {
+      current = new Map();
     },
   };
 }
@@ -160,12 +234,19 @@ function parseFormat(name) {
   return format;
 }
 
-/** @param {Uint8Array | ArrayBuffer | ArrayBufferView} input */
+/**
+ * A view of the caller's bytes. Not `instanceof`: a buffer from an iframe, a
+ * `vm` context or a test runner has another realm's constructor.
+ *
+ * @param {ArrayBufferLike | ArrayBufferView} input
+ */
 function toBytes(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
   if (ArrayBuffer.isView(input)) {
     return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  const tag = Object.prototype.toString.call(input);
+  if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
+    return new Uint8Array(input);
   }
   throw new TypeError("expected a Uint8Array, ArrayBuffer or typed array");
 }

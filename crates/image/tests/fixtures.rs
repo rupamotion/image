@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rupamotion_image::{Format, Limits, PixelFormat, decode_as};
+use rupamotion_image::{Format, Limits, PixelFormat, decode_as, dimensions};
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
@@ -118,4 +118,20 @@ fn decodes_every_fixture_like_ffmpeg() {
         checked.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn headers_give_the_decoded_dimensions() {
+    let mut checked = 0;
+    for entry in fs::read_dir(fixtures_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        let Some(format) = Format::from_extension(extension) else { continue };
+        let bytes = fs::read(&path).unwrap();
+        let image = decode_as(&bytes, format, &Limits::default()).unwrap();
+        let expected = Some((image.width(), image.height()));
+        assert_eq!(dimensions(&bytes, format), expected, "{}", path.display());
+        checked += 1;
+    }
+    assert!(checked > 30, "only {checked} fixtures found");
 }

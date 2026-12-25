@@ -4,12 +4,16 @@ use crate::{Error, Limits, PixelFormat, Result};
 ///
 /// The buffer length always matches `width × height × bytes_per_pixel`; the
 /// constructors enforce it, so code that reads pixels can rely on it.
+///
+/// An image may carry the ICC color profile its samples are meant for.
+/// Equality compares it too; [`Image::same_pixels`] compares only pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     width: u32,
     height: u32,
     pixel_format: PixelFormat,
     data: Vec<u8>,
+    color_profile: Option<Vec<u8>>,
 }
 
 impl Image {
@@ -27,7 +31,7 @@ impl Image {
     ) -> Result<Self> {
         let len = limits.buffer_len(width, height, pixel_format)?;
         let data = crate::buffer::try_zeroed(len)?;
-        Ok(Self { width, height, pixel_format, data })
+        Ok(Self { width, height, pixel_format, data, color_profile: None })
     }
 
     /// Wraps an existing pixel buffer.
@@ -46,7 +50,7 @@ impl Image {
         if data.len() != expected {
             return Err(Error::BufferSizeMismatch { expected, actual: data.len() });
         }
-        Ok(Self { width, height, pixel_format, data })
+        Ok(Self { width, height, pixel_format, data, color_profile: None })
     }
 
     /// Width in pixels. Never zero.
@@ -78,6 +82,25 @@ impl Image {
         &mut self.data
     }
 
+    /// The ICC profile the samples are meant for, if any. Without one, viewers
+    /// assume sRGB.
+    #[must_use]
+    pub fn color_profile(&self) -> Option<&[u8]> {
+        self.color_profile.as_deref()
+    }
+
+    /// Sets or removes the ICC profile. The pixels do not change.
+    pub fn set_color_profile(&mut self, profile: Option<Vec<u8>>) {
+        self.color_profile = profile;
+    }
+
+    /// Color space of the profile, when there is one that says so.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn profile_space(&self) -> Option<crate::icc::ProfileSpace> {
+        self.color_profile().and_then(crate::icc::space)
+    }
+
     /// Returns the pixel buffer.
     #[must_use]
     pub fn into_raw(self) -> Vec<u8> {
@@ -101,6 +124,17 @@ mod tests {
     fn from_raw_rejects_wrong_length() {
         let result = Image::from_raw(2, 2, PixelFormat::Rgb8, vec![0; 11], &Limits::default());
         assert_eq!(result, Err(Error::BufferSizeMismatch { expected: 12, actual: 11 }));
+    }
+
+    #[test]
+    fn carries_a_color_profile() {
+        let mut image = Image::new(1, 1, PixelFormat::Rgb8, &Limits::default()).unwrap();
+        assert_eq!(image.color_profile(), None);
+        image.set_color_profile(Some(vec![1, 2, 3]));
+        let gray = image.to_pixel_format(PixelFormat::Rgba16, &Limits::default()).unwrap();
+        assert_eq!(gray.color_profile(), Some(&[1, 2, 3][..]));
+        assert_ne!(gray, image);
+        assert!(gray.same_pixels(&image));
     }
 
     #[test]

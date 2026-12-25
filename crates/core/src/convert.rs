@@ -1,8 +1,9 @@
 //! Pixel format conversion. Every pixel goes through 16-bit RGBA, which holds
 //! every 8- and 16-bit format exactly, so widening is lossless and an 8 → 16 → 8
-//! round trip returns the original bytes.
+//! round trip returns the original bytes. The common 8-bit conversions take a
+//! shorter way to the same result.
 
-use crate::{Image, Limits, PixelFormat, Result};
+use crate::{Image, Limits, PixelFormat, Result, buffer};
 
 /// One pixel as 16-bit straight RGBA.
 type Rgba16 = [u16; 4];
@@ -17,26 +18,24 @@ impl Image {
     /// - RGB → gray uses Rec. 601 luma weights.
     /// - Dropping alpha discards it; pixels are not composited over a background.
     /// - Float samples are clamped to 0..=1.
+    /// - The color profile is copied as it is.
     ///
     /// # Errors
     ///
     /// Fails if the new buffer breaks `limits` or cannot be allocated.
     pub fn to_pixel_format(&self, target: PixelFormat, limits: &Limits) -> Result<Self> {
-        let mut out = Self::new(self.width(), self.height(), target, limits)?;
-        let source = self.pixel_format();
-        if source == target {
-            for (dst, src) in out.data_mut().iter_mut().zip(self.data()) {
-                *dst = *src;
+        // Check before copying: these limits may be stricter than the image's.
+        limits.buffer_len(self.width(), self.height(), target)?;
+        let mut out = if self.pixel_format() == target {
+            Self::from_raw(self.width(), self.height(), target, copy(self.data())?, limits)?
+        } else {
+            let mut out = Self::new(self.width(), self.height(), target, limits)?;
+            if !convert_common(self.pixel_format(), self.data(), target, out.data_mut()) {
+                convert_any(self.pixel_format(), self.data(), target, out.data_mut());
             }
-            return Ok(out);
-        }
-        let src_bpp = usize::from(source.bytes_per_pixel());
-        let dst_bpp = usize::from(target.bytes_per_pixel());
-        for (src, dst) in
-            self.data().chunks_exact(src_bpp).zip(out.data_mut().chunks_exact_mut(dst_bpp))
-        {
-            store(target, load(source, src), dst);
-        }
+            out
+        };
+        out.set_color_profile(self.color_profile().map(copy).transpose()?);
         Ok(out)
     }
 
@@ -66,6 +65,52 @@ impl Image {
         self.data()
             .chunks_exact(usize::from(format.bytes_per_pixel()))
             .map(move |pixel| load(format, pixel))
+    }
+}
+
+fn copy(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut out = buffer::try_with_capacity(bytes.len())?;
+    out.extend_from_slice(bytes);
+    Ok(out)
+}
+
+/// Converts between any two formats, pixel by pixel.
+fn convert_any(source: PixelFormat, src: &[u8], target: PixelFormat, dst: &mut [u8]) {
+    let src = src.chunks_exact(usize::from(source.bytes_per_pixel()));
+    let dst = dst.chunks_exact_mut(usize::from(target.bytes_per_pixel()));
+    for (src, dst) in src.zip(dst) {
+        store(target, load(source, src), dst);
+    }
+}
+
+/// Converts between the 8-bit formats that images mostly come in, without the
+/// detour through 16 bits: it returns the original bytes, except for RGB to
+/// gray. Returns false for other pairs, leaving `dst` as it is.
+fn convert_common(source: PixelFormat, src: &[u8], target: PixelFormat, dst: &mut [u8]) -> bool {
+    use PixelFormat::{Gray8, GrayAlpha8, Rgb8, Rgba8};
+    const A: u8 = u8::MAX;
+    let gray = |r, g, b| narrow(luma(widen(r), widen(g), widen(b)));
+    match (source, target) {
+        (Gray8, GrayAlpha8) => map(src, dst, |[v]| [v, A]),
+        (Gray8, Rgb8) => map(src, dst, |[v]| [v, v, v]),
+        (Gray8, Rgba8) => map(src, dst, |[v]| [v, v, v, A]),
+        (GrayAlpha8, Gray8) => map(src, dst, |[v, _]| [v]),
+        (GrayAlpha8, Rgb8) => map(src, dst, |[v, _]| [v, v, v]),
+        (GrayAlpha8, Rgba8) => map(src, dst, |[v, a]| [v, v, v, a]),
+        (Rgb8, Gray8) => map(src, dst, |[r, g, b]| [gray(r, g, b)]),
+        (Rgb8, GrayAlpha8) => map(src, dst, |[r, g, b]| [gray(r, g, b), A]),
+        (Rgb8, Rgba8) => map(src, dst, |[r, g, b]| [r, g, b, A]),
+        (Rgba8, Gray8) => map(src, dst, |[r, g, b, _]| [gray(r, g, b)]),
+        (Rgba8, GrayAlpha8) => map(src, dst, |[r, g, b, a]| [gray(r, g, b), a]),
+        (Rgba8, Rgb8) => map(src, dst, |[r, g, b, _]| [r, g, b]),
+        _ => return false,
+    }
+    true
+}
+
+fn map<const N: usize, const M: usize>(src: &[u8], dst: &mut [u8], f: impl Fn([u8; N]) -> [u8; M]) {
+    for (src, dst) in src.as_chunks::<N>().0.iter().zip(dst.as_chunks_mut::<M>().0) {
+        *dst = f(*src);
     }
 }
 
@@ -181,7 +226,7 @@ fn put_f32(dst: &mut [u8], src: &[u16]) {
 #[cfg(test)]
 #[allow(clippy::arithmetic_side_effects)]
 mod tests {
-    use super::{narrow, widen};
+    use super::{convert_any, convert_common, narrow, widen};
     use crate::{Image, Limits, PixelFormat};
 
     fn image(format: PixelFormat, data: Vec<u8>) -> Image {
@@ -258,6 +303,39 @@ mod tests {
         let different = image(PixelFormat::Rgba8, vec![0, 0, 0, 255, 128, 128, 128, 254]);
         assert!(!gray.same_pixels(&different));
         assert!(!gray.same_pixels(&image(PixelFormat::Gray8, vec![0])));
+    }
+
+    #[test]
+    fn shortcuts_match_the_general_conversion() {
+        const FORMATS: [PixelFormat; 4] =
+            [PixelFormat::Gray8, PixelFormat::GrayAlpha8, PixelFormat::Rgb8, PixelFormat::Rgba8];
+        // Every value in every channel, against pseudo-random others.
+        let mut seed = 7_u32;
+        let bytes: Vec<u8> = (0..256 * 4 * 3 * 4_u32)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                if i % 5 == 0 { u8::try_from(i / 5 % 256).unwrap() } else { seed.to_be_bytes()[0] }
+            })
+            .collect();
+        for source in FORMATS {
+            let original = image(source, bytes.clone());
+            for target in FORMATS {
+                let pixels = bytes.len() / usize::from(source.bytes_per_pixel());
+                let mut general = vec![0; pixels * usize::from(target.bytes_per_pixel())];
+                convert_any(source, &bytes, target, &mut general);
+                let converted = original.to_pixel_format(target, &Limits::default()).unwrap();
+                assert_eq!(converted.data(), general, "{source:?} to {target:?}");
+                let taken = convert_common(source, &bytes, target, &mut general);
+                assert_eq!(taken, source != target, "{source:?} to {target:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn copying_respects_limits() {
+        let limits = Limits { max_alloc_bytes: 2, ..Limits::default() };
+        let gray = image(PixelFormat::Gray8, vec![0, 0, 0]);
+        assert!(gray.to_pixel_format(PixelFormat::Gray8, &limits).is_err());
     }
 
     #[test]

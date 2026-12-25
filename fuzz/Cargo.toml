@@ -13,7 +13,7 @@ rupamotion-image = { path = "../crates/image" }
 rupamotion-image-core = { path = "../crates/core" }
 rupamotion-image-png = { path = "../crates/png" }
 # Independent DEFLATE decoder for the deflate round-trip target.
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 
 # One target per parser. Every decoder gets a target here when it lands.
 [[bin]]
@@ -103,6 +103,27 @@ bench = false
 [[bin]]
 name = "optimize_webp"
 path = "fuzz_targets/optimize_webp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_auto"
+path = "fuzz_targets/decode_auto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "convert"
+path = "fuzz_targets/convert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encode"
+path = "fuzz_targets/encode.rs"
 test = false
 doc = false
 bench = false

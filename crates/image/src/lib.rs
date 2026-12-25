@@ -4,7 +4,7 @@
 //! codec per Cargo feature, so a build only carries the formats it needs:
 //!
 //! ```toml
-//! rupamotion-image = { version = "0.0", default-features = false, features = ["png"] }
+//! rupamotion-image = { version = "0.1", default-features = false, features = ["png"] }
 //! ```
 //!
 //! ```
@@ -22,15 +22,16 @@
 //! can be read and written; PNG, JPEG and WebP can be optimized losslessly or
 //! lossily. Other formats are only detected so far.
 
+mod dimensions;
+
+pub use dimensions::dimensions;
 pub use rupamotion_image_core::{
-    Decoder, Effort, Encoder, Error, Format, Image, LimitKind, Limits, PixelFormat, Reader, Result,
+    Effort, Error, Format, Image, LimitKind, Limits, PixelFormat, Result,
 };
 
-// Codec crates are linked per feature; formats without a codec yet only link the stub.
+// Codec crates are linked per feature.
 #[cfg(feature = "basic")]
 use rupamotion_image_basic as basic;
-#[cfg(feature = "gif")]
-use rupamotion_image_gif as _;
 #[cfg(feature = "jpeg")]
 use rupamotion_image_jpeg as jpeg;
 #[cfg(feature = "png")]
@@ -42,7 +43,13 @@ use rupamotion_image_webp as webp;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Settings for [`encode_with`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// ```
+/// use rupamotion_image::{Effort, EncodeOptions};
+///
+/// let options = EncodeOptions::default().with_quality(80).with_effort(Effort::Max);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct EncodeOptions {
     /// How hard to search for a small file. Formats without choices ignore it.
@@ -57,14 +64,81 @@ pub struct EncodeOptions {
     pub quality: Option<u8>,
 }
 
+impl EncodeOptions {
+    /// Sets [`effort`](Self::effort).
+    #[must_use]
+    pub const fn with_effort(mut self, effort: Effort) -> Self {
+        self.effort = effort;
+        self
+    }
+
+    /// Turns on lossy mode at this [`quality`](Self::quality).
+    #[must_use]
+    pub const fn with_quality(mut self, quality: u8) -> Self {
+        self.quality = Some(quality);
+        self
+    }
+}
+
+/// Settings for [`convert_with`].
+///
+/// ```
+/// use rupamotion_image::{ConvertOptions, Format};
+///
+/// let options = ConvertOptions::default().with_from(Format::Tga).with_quality(80);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ConvertOptions {
+    /// Source format; `None` detects it. TGA has no signature, so it cannot
+    /// be detected.
+    pub from: Option<Format>,
+    /// How hard to search for a small file. Formats without choices ignore it.
+    pub effort: Effort,
+    /// Lossy mode, as in [`EncodeOptions::quality`]. Without it, converting
+    /// JPEG to JPEG keeps every pixel.
+    pub quality: Option<u8>,
+}
+
+impl ConvertOptions {
+    /// Sets the source format, [`from`](Self::from).
+    #[must_use]
+    pub const fn with_from(mut self, from: Format) -> Self {
+        self.from = Some(from);
+        self
+    }
+
+    /// Sets [`effort`](Self::effort).
+    #[must_use]
+    pub const fn with_effort(mut self, effort: Effort) -> Self {
+        self.effort = effort;
+        self
+    }
+
+    /// Turns on lossy mode at this [`quality`](Self::quality).
+    #[must_use]
+    pub const fn with_quality(mut self, quality: u8) -> Self {
+        self.quality = Some(quality);
+        self
+    }
+}
+
 /// Settings for [`optimize`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// ```
+/// use rupamotion_image::OptimizeOptions;
+///
+/// let options = OptimizeOptions::default().with_quality(80).with_keep_metadata(true);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct OptimizeOptions {
     /// How hard to search for a small file.
     pub effort: Effort,
-    /// Keep text, time and Exif metadata. Chunks that change how the image
-    /// looks, such as color profiles, are always kept.
+    /// Keep text, time and Exif metadata, and what some cameras store after
+    /// the image in a JPEG, such as Motion Photo video and HDR gain maps.
+    /// What changes how the image looks, such as the color profile and the
+    /// orientation, is always kept.
     pub keep_metadata: bool,
     /// Lossy mode, with the lowest acceptable quality from 0 to 100 (80 is a
     /// good default); `None` keeps every pixel. PNG reduces the image to a
@@ -72,6 +146,29 @@ pub struct OptimizeOptions {
     /// no palette reaches the quality. JPEG and WebP are encoded again at this
     /// quality (or optimized losslessly, if that is smaller).
     pub quality: Option<u8>,
+}
+
+impl OptimizeOptions {
+    /// Sets [`effort`](Self::effort).
+    #[must_use]
+    pub const fn with_effort(mut self, effort: Effort) -> Self {
+        self.effort = effort;
+        self
+    }
+
+    /// Sets [`keep_metadata`](Self::keep_metadata).
+    #[must_use]
+    pub const fn with_keep_metadata(mut self, keep: bool) -> Self {
+        self.keep_metadata = keep;
+        self
+    }
+
+    /// Turns on lossy mode at this [`quality`](Self::quality).
+    #[must_use]
+    pub const fn with_quality(mut self, quality: u8) -> Self {
+        self.quality = Some(quality);
+        self
+    }
 }
 
 /// Detects the format of an encoded image from its first bytes.
@@ -178,6 +275,9 @@ pub fn encode(image: &Image, format: Format) -> Result<Vec<u8>> {
 /// pixel: gray when all pixels are gray, alpha only when some pixel uses it,
 /// and for PNG also palettes and lower bit depths.
 ///
+/// PNG, JPEG and WebP files keep the image's color profile. The other formats
+/// cannot store one, so it is dropped and the pixels stay as they are.
+///
 /// # Errors
 ///
 /// [`Error::UnsupportedFormat`] if this build cannot write `format`,
@@ -240,19 +340,23 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
             png::optimize(bytes, &png_options, limits)
         }
         #[cfg(feature = "jpeg")]
-        Format::Jpeg => match options.quality {
-            Some(quality) => {
-                let mut jpeg_options = jpeg::Options::with_quality(quality);
-                jpeg_options.effort = options.effort;
-                jpeg::optimize(bytes, &jpeg_options, options.keep_metadata, limits)
+        Format::Jpeg => {
+            let mut jpeg_options =
+                jpeg::Options::with_quality(options.quality.unwrap_or(jpeg::DEFAULT_QUALITY));
+            jpeg_options.effort = options.effort;
+            jpeg_options.keep_metadata = options.keep_metadata;
+            if options.quality.is_some() {
+                jpeg::optimize(bytes, &jpeg_options, limits)
+            } else {
+                jpeg::optimize_lossless(bytes, &jpeg_options, limits)
             }
-            None => jpeg::optimize_lossless(bytes, options.effort, options.keep_metadata, limits),
-        },
+        }
         #[cfg(feature = "webp")]
         Format::WebP => {
             let mut webp_options = webp::Options::lossless(options.effort);
             webp_options.quality = options.quality;
-            webp::optimize(bytes, &webp_options, options.keep_metadata, limits)
+            webp_options.keep_metadata = options.keep_metadata;
+            webp::optimize(bytes, &webp_options, limits)
         }
         _ => {
             let _ = (options, limits);
@@ -261,25 +365,52 @@ pub fn optimize(bytes: &[u8], options: &OptimizeOptions, limits: &Limits) -> Res
     }
 }
 
-/// Converts an encoded image to another format, detecting the source format.
-/// Converting a format to itself optimizes it where supported, without
-/// changing a pixel.
+/// Converts an encoded image to another format with default settings,
+/// detecting the source format. See [`convert_with`].
 ///
 /// # Errors
 ///
-/// Any error from [`decode`] or [`encode`].
+/// As [`convert_with`].
 pub fn convert(bytes: &[u8], to: Format, limits: &Limits) -> Result<Vec<u8>> {
-    if detect_format(bytes) == Some(to) && can_optimize(to) {
-        return optimize(bytes, &OptimizeOptions::default(), limits);
+    convert_with(bytes, to, &ConvertOptions::default(), limits)
+}
+
+/// Converts an encoded image to another format.
+///
+/// Converting a format to itself optimizes it where supported: losslessly, or
+/// at [`ConvertOptions::quality`]. The color profile is kept between PNG, JPEG
+/// and WebP; other metadata is not.
+///
+/// # Errors
+///
+/// [`Error::UnknownFormat`] if the source format is neither given nor
+/// detected, or any error from [`decode_as`], [`encode_with`] or [`optimize`].
+pub fn convert_with(
+    bytes: &[u8],
+    to: Format,
+    options: &ConvertOptions,
+    limits: &Limits,
+) -> Result<Vec<u8>> {
+    let detected = detect_format(bytes);
+    let from = options.from.or(detected).ok_or(Error::UnknownFormat)?;
+    // `optimize` goes by the detected format, which `from` may contradict:
+    // the result must be `to`, never the format the file really has.
+    if from == to && detected == Some(to) && can_optimize(to) {
+        let mut optimize_options = OptimizeOptions::default().with_effort(options.effort);
+        optimize_options.quality = options.quality;
+        return optimize(bytes, &optimize_options, limits);
     }
-    encode(&decode(bytes, limits)?, to)
+    let image = decode_as(bytes, from, limits)?;
+    let mut encode_options = EncodeOptions::default().with_effort(options.effort);
+    encode_options.quality = options.quality;
+    encode_with(&image, to, &encode_options)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Error, Format, Limits, OptimizeOptions, can_decode, can_encode, can_optimize, convert,
-        decode, decode_as, detect_format, encode, optimize,
+        ConvertOptions, Error, Format, Limits, OptimizeOptions, can_decode, can_encode,
+        can_optimize, convert, convert_with, decode, decode_as, detect_format, encode, optimize,
     };
 
     #[test]
@@ -314,6 +445,50 @@ mod tests {
         let again = convert(&png, Format::Png, &Limits::default()).unwrap();
         assert!(again.len() <= png.len());
         assert!(decode(&again, &Limits::default()).unwrap().same_pixels(&image));
+    }
+
+    #[test]
+    fn a_wrong_source_format_never_writes_the_real_one() {
+        let limits = Limits::default();
+        let image = decode(b"P6 2 1 255\n\x01\x02\x03\xfa\xfb\xfc", &limits).unwrap();
+        for real in [Format::Png, Format::Jpeg, Format::WebP] {
+            let bytes = encode(&image, real).unwrap();
+            for claimed in [Format::Png, Format::Jpeg, Format::WebP] {
+                let options = ConvertOptions::default().with_from(claimed);
+                let result = convert_with(&bytes, claimed, &options, &limits);
+                if claimed == real {
+                    assert_eq!(detect_format(&result.unwrap()), Some(real));
+                } else {
+                    assert!(result.is_err(), "{real:?} read as {claimed:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn color_profiles_survive_between_formats_that_store_them() {
+        let limits = Limits::default();
+        let mut profile = vec![0; 200];
+        profile[..4].copy_from_slice(&200_u32.to_be_bytes());
+        profile[16..20].copy_from_slice(b"RGB ");
+        profile[36..40].copy_from_slice(b"acsp");
+        let mut image = decode(b"P6 2 1 255\n\x01\x02\x03\xfa\xfb\xfc", &limits).unwrap();
+        image.set_color_profile(Some(profile.clone()));
+        let png = encode(&image, Format::Png).unwrap();
+        for format in [Format::Jpeg, Format::WebP, Format::Png] {
+            let there = convert(&png, format, &limits).unwrap();
+            assert_eq!(
+                decode(&there, &limits).unwrap().color_profile(),
+                Some(&profile[..]),
+                "{format:?}"
+            );
+            let back = convert(&there, Format::Png, &limits).unwrap();
+            assert_eq!(decode(&back, &limits).unwrap().color_profile(), Some(&profile[..]));
+        }
+        for format in [Format::Bmp, Format::Qoi, Format::Pnm, Format::Tga] {
+            let there = convert(&png, format, &limits).unwrap();
+            assert_eq!(decode_as(&there, format, &limits).unwrap().color_profile(), None);
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {
   "name": "@rupamotion/image",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Tiny, fast, private image compression and conversion. Runs in the browser, in Node and in your terminal.",
   "keywords": [
     "cli",

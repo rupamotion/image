@@ -19,22 +19,22 @@ pub(crate) struct Touches {
     reason = "indexes are below the palette length, at most 256; counts are u64"
 )]
 impl Touches {
-    /// Counts touching pairs in an image `width` pixels wide whose pixels are
-    /// given as indexes into a list of `n` colors.
-    pub(crate) fn new(n: usize, ids: &[u8], width: usize) -> Self {
-        let width = width.max(1);
-        let mut weights = vec![0_u64; n * n];
-        for (i, &a) in ids.iter().enumerate() {
-            let right = if (i + 1) % width != 0 { ids.get(i + 1) } else { None };
-            for &b in right.into_iter().chain(ids.get(i + width)) {
-                let (a, b) = (usize::from(a), usize::from(b));
-                if a != b && a < n && b < n {
-                    weights[a * n + b] += 1;
-                    weights[b * n + a] += 1;
-                }
+    /// No pairs yet, among `n` colors.
+    pub(crate) fn new(n: usize) -> Self {
+        Self { n, weights: vec![0; n * n] }
+    }
+
+    /// Counts the touching pairs a row of color indexes adds: within the row,
+    /// and with the row `above` (empty for the first).
+    pub(crate) fn add_row(&mut self, above: &[u8], row: &[u8]) {
+        let within = row.iter().zip(row.iter().skip(1));
+        for (&a, &b) in within.chain(above.iter().zip(row)) {
+            let (a, b) = (usize::from(a), usize::from(b));
+            if a != b && a < self.n && b < self.n {
+                self.weights[a * self.n + b] += 1;
+                self.weights[b * self.n + a] += 1;
             }
         }
-        Self { n, weights }
     }
 
     /// The same counts for the colors listed in another order: entry `i` of
@@ -244,6 +244,15 @@ mod tests {
             }
         }
         Touches { n, weights }
+    }
+
+    #[test]
+    fn counts_neighbors_in_rows_and_columns() {
+        let mut t = Touches::new(3);
+        t.add_row(&[], &[0, 1, 1]);
+        t.add_row(&[0, 1, 1], &[0, 2, 1]);
+        assert_eq!((t.weight(0, 1), t.weight(0, 2), t.weight(1, 2)), (1, 1, 2));
+        assert_eq!((t.weight(2, 1), t.weight(1, 1)), (2, 0));
     }
 
     fn cost(touches: &Touches, order: &[usize]) -> u64 {
