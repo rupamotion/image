@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -13,13 +13,13 @@ homepage = "https://rupamotion.com/image/"
 
 [workspace.dependencies]
 # Internal crates. All share one version (lockstep releases, see `cargo xtask version`).
-rupamotion-image = { path = "crates/image", version = "0.1.0" }
-rupamotion-image-core = { path = "crates/core", version = "0.1.0" }
-rupamotion-image-png = { path = "crates/png", version = "0.1.0" }
-rupamotion-image-jpeg = { path = "crates/jpeg", version = "0.1.0" }
-rupamotion-image-webp = { path = "crates/webp", version = "0.1.0" }
-rupamotion-image-basic = { path = "crates/basic", version = "0.1.0" }
-rupamotion-image-metrics = { path = "crates/metrics", version = "0.1.0" }
+rupamotion-image = { path = "crates/image", version = "0.1.1" }
+rupamotion-image-core = { path = "crates/core", version = "0.1.1" }
+rupamotion-image-png = { path = "crates/png", version = "0.1.1" }
+rupamotion-image-jpeg = { path = "crates/jpeg", version = "0.1.1" }
+rupamotion-image-webp = { path = "crates/webp", version = "0.1.1" }
+rupamotion-image-basic = { path = "crates/basic", version = "0.1.1" }
+rupamotion-image-metrics = { path = "crates/metrics", version = "0.1.1" }
 
 # External crates. Core crates must stay dependency-light: see "Key decisions" in docs/architecture.md.
 lexopt = "0.3"

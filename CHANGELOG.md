@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-26
+
+No changes to the code.
+
+### Changed
+
+- The npm packages are published from GitHub Actions with provenance: npm shows the commit and the workflow run each one was built from.
+
 ## 0.1.0 - 2026-12-25
 
 First release.

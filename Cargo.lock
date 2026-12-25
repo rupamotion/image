@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rupamotion-image-basic",
  "rupamotion-image-core",
@@ -187,14 +187,14 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-basic"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rupamotion-image-core",
 ]
 
 [[package]]
 name = "rupamotion-image-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lexopt",
  "rupamotion-image",
@@ -202,15 +202,15 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rupamotion-image-gif"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rupamotion-image-jpeg"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rupamotion-image-core",
  "rupamotion-image-metrics",
@@ -220,14 +220,14 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-metrics"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rupamotion-image-core",
 ]
 
 [[package]]
 name = "rupamotion-image-png"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "miniz_oxide 0.9.1",
  "png",
@@ -236,11 +236,11 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-quant"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rupamotion-image-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rupamotion-image",
  "wasm-bindgen",
@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-webp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image-webp",
  "rupamotion-image-core",
