@@ -2,17 +2,21 @@
 
 The site in `apps/web` is static files served by Cloudflare Workers static assets, with no Worker code. The `deploy` job in the [CI workflow](../.github/workflows/ci.yml) publishes it on every push to `main`, once every other CI job has passed.
 
-The site lives under a path, `https://rupamotion.com/image/`, with the documentation at `/image/docs/`. The path is `BASE` in `apps/web/src/lib/base.ts`. Cloudflare looks files up by their full path, so the build goes to `dist/image`, and `dist` is uploaded with Cloudflare's `_headers` and `_redirects` (from `apps/web/cloudflare`) at its root.
+The site lives under a path, `https://rupamotion.com/image/`, with the documentation at `/image/docs/`. Both parts of the address, `ORIGIN` and `BASE`, are in `apps/web/src/lib/base.ts`. Cloudflare looks files up by their full path, so the build goes to `dist/image`, and `dist` is uploaded with Cloudflare's `_headers` and `_redirects` (from `apps/web/cloudflare`) at its root.
 
 ## Security headers
 
-Two Content-Security-Policies keep images on the device. Each page has its own in a `<meta>` tag, with hashes Astro computes. A worker does not get the page's policy, so the built scripts, which include the worker that holds the images, are served with a stricter one from `_headers`: scripts, WebAssembly and requests from the site's own origin, and nothing else.
+Two Content-Security-Policies keep images on the device. Each page has its own in a `<meta>` tag, with hashes Astro computes. A worker does not get the page's policy, so the built scripts, which include the worker that holds the images, are served with a stricter one from `_headers`: scripts and WebAssembly from the site's own origin, and nothing else.
 
-`astro preview` does not send these headers. To check a build with them:
+The Rupamotion Studio and its accounts are on the same domain. A signed-in visitor's cookie goes to every address there, so both policies limit requests to `https://rupamotion.com/image/`, and pages may not open frames. Code on these pages can then not call `/api` or reach into `/studio` by those means. The rest of rupamotion.com uses analytics; this site must not.
+
+A build therefore only works fully at its public address, and the Worker has no `workers.dev` address.
+
+To check a build with these headers, adjusted to a local address:
 
 ```sh
 pnpm --filter web build
-node apps/web/test/serve.ts        # http://localhost:4330/image/
+pnpm --filter web preview          # http://localhost:4330/image/
 ```
 
 ## How the token is kept safe
@@ -49,7 +53,8 @@ _Workers Scripts → Edit_ cannot be limited to one Worker: the token can replac
 
 4. **Repository variables.** _Settings → Secrets and variables → Actions → Variables_:
    - `CLOUDFLARE_ACCOUNT_ID`: the account ID from the Cloudflare dashboard. It is not a secret. The deploy job is skipped until it is set.
-   - `SITE`: the public origin without the path, `https://rupamotion.com`, used for canonical links and the sitemap. The site has no `robots.txt`, since crawlers only read the one at the root of the domain: list `https://rupamotion.com/image/sitemap-index.xml` in that file.
+
+   The site has no `robots.txt`, since crawlers only read the one at the root of the domain: list `https://rupamotion.com/image/sitemap-index.xml` in that file.
 
 5. **Actions settings.** _Settings → Actions → General_:
    - _Fork pull request workflows from outside collaborators_: **Require approval for all outside collaborators**.
@@ -73,8 +78,8 @@ _Workers Scripts → Edit_ cannot be limited to one Worker: the token can replac
 
 ## Deploying by hand
 
-With `SITE` set to the public origin. The script installs the locked wrangler; the first time, log in with `deploy/node_modules/.bin/wrangler login`.
+The script builds the site and installs the locked wrangler; the first time, log in with `deploy/node_modules/.bin/wrangler login`.
 
 ```sh
-SITE=https://rupamotion.com pnpm --filter web deploy:cloudflare
+pnpm --filter web deploy:cloudflare
 ```

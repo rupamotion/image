@@ -2,11 +2,7 @@ import { copyFileSync, rmSync } from "node:fs";
 import sitemap from "@astrojs/sitemap";
 import svelte from "@astrojs/svelte";
 import { defineConfig } from "astro/config";
-import { BASE } from "./src/lib/base.ts";
-
-// The public origin, for canonical links and the sitemap. Set it when building
-// for production, without the base path, for example SITE=https://example.com.
-const site = process.env.SITE || undefined;
+import { BASE, ORIGIN } from "./src/lib/base.ts";
 
 /**
  * Cloudflare serves files by their full path, so the site is built into
@@ -25,10 +21,10 @@ const cloudflare = {
 };
 
 export default defineConfig({
-  site,
+  site: ORIGIN,
   base: BASE,
   outDir: `./dist${BASE}`,
-  integrations: [svelte(), cloudflare, ...(site ? [sitemap()] : [])],
+  integrations: [svelte(), cloudflare, sitemap()],
   // Every page is plain HTML, served as static files (Cloudflare Workers
   // static assets; see wrangler.jsonc).
   output: "static",
@@ -39,14 +35,19 @@ export default defineConfig({
     // A strict Content-Security-Policy on every page. The page may load only
     // its own files and cannot send data to any other origin, so "your images
     // never leave your device" is enforced by the browser, not just promised.
+    // Accounts of the Rupamotion Studio live on the same domain, so requests
+    // are limited to this site's own path, and frames are off: code on these
+    // pages could otherwise act for a signed-in visitor. A build therefore
+    // only works at its public address, or through test/serve.ts.
     // Workers do not get this policy: cloudflare/_headers has theirs.
     // Astro adds hashes for the scripts and styles it inlines.
     csp: {
       directives: [
         "default-src 'self'",
         "img-src 'self' blob: data:",
-        "connect-src 'self'",
+        `connect-src ${ORIGIN}${BASE}/`,
         "worker-src 'self'",
+        "frame-src 'none'",
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",

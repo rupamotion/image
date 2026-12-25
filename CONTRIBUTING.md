@@ -20,9 +20,9 @@ pnpm test                      # npm package and web app tests
 pnpm dev                       # web app at http://localhost:4321/image/
 ```
 
-User documentation is Markdown in `apps/web/src/content/docs`, one file per page. Run the examples you change.
+User documentation lives on the website, [rupamotion.com/image/docs](https://rupamotion.com/image/docs/). It is Markdown in `apps/web/src/content/docs`, one file per page. Keep the READMEs short and link there instead of repeating it. Run the examples you change.
 
-The web app's dist tests check `apps/web/dist`, so build again after changing a page. They expect a build made without `SITE`; to check a build made with `SITE=https://…`, run them with the same `SITE` set (`SITE=https://… pnpm --filter web test`). Without `dist/` they are skipped.
+The web app's dist tests check `apps/web/dist`, so build again after changing a page. They also check that links from the READMEs and `docs/` to the website exist. Without `dist/` they are skipped.
 
 Deeper checks, run in CI as well:
 

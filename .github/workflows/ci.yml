@@ -57,10 +57,6 @@ jobs:
     name: WASM, npm package and web app
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      # Canonical URLs and the sitemap; left empty, the site builds without them.
-      # For the whole job, since the tests check the site against the same value.
-      SITE: ${{ vars.SITE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

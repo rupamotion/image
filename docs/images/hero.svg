@@ -1,0 +1,650 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 200" width="700" height="200" class="rupa-nhj0" data-rupa="">
+  <style>
+    .rupa-nhj0 :where(*) {
+      translate: none;
+      rotate: none;
+      scale: none;
+      transform: none;
+      animation: none;
+      transition: none;
+    }
+
+    .rupa-nhj0 {
+      width: 700px;
+      height: 200px;
+      overflow: hidden;
+    }
+
+    .rupa-nhj0__index {
+      translate: 200px 57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__ellipse-1 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-ellipse-1-translate-y 4s ease-in-out infinite both;
+    }
+
+    .rupa-nhj0__ellipse-2 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-ellipse-2-translate-y 4s ease-in-out infinite both;
+    }
+
+    .rupa-nhj0__ellipse-3 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-ellipse-3-translate-y 4s ease-in-out infinite both;
+    }
+
+    .rupa-nhj0__ellipse-4 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-ellipse-4-translate-y 4s ease-in-out infinite both;
+    }
+
+    .rupa-nhj0__ellipse-5 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-ellipse-4-translate-y 4s ease-in-out infinite both;
+    }
+
+    .rupa-nhj0__ellipse-6 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__ellipse-7 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__file-heavy {
+      transform-box: fill-box;
+      transform-origin: 50% 100%;
+      animation: rupa-nhj0-loop-file-heavy-translate-y 4s ease-in-out infinite both,
+        rupa-nhj0-loop-file-heavy-scale-x 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__path-1 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-2 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-3 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-1 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-4 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-5 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__ellipse-8 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-2 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-6 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-path-6-stroke-dashoffset 4s linear infinite both;
+    }
+
+    .rupa-nhj0__path-7 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-path-7-translate-x 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__file-light-2 {
+      transform-box: view-box;
+      transform-origin: 247.106591px 132.694435px;
+      animation: rupa-nhj0-loop-file-light-2-rotate 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__path-8 {
+      translate: -240.893409px -51.616281px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-9 {
+      translate: -255.500371px -59.567175px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-3 {
+      translate: -252.386643px -44.916059px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-10 {
+      translate: -244.128647px -51.190353px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-11 {
+      translate: -241.682807px -51.512354px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__ellipse-9 {
+      translate: -247.379254px -56.081164px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-4 {
+      translate: -234.81022px -48.809869px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__text-1 {
+      translate: -229.391097px -53.047543px;
+      rotate: -15deg;
+      transform-box: fill-box;
+      transform-origin: 14.92px 5.54px;
+    }
+
+    .rupa-nhj0__file-light-3 {
+      transform-box: view-box;
+      transform-origin: 328.893409px 132.694435px;
+      animation: rupa-nhj0-loop-file-light-3-rotate 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__path-12 {
+      translate: -159.106591px -51.616281px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-13 {
+      translate: -147.055192px -40.155746px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-5 {
+      translate: -146.270835px -55.11353px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-14 {
+      translate: -155.871353px -51.190353px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-15 {
+      translate: -158.317193px -51.512354px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__ellipse-10 {
+      translate: -153.997343px -45.624874px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-6 {
+      translate: -164.256148px -55.901511px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__text-2 {
+      translate: -170.604192px -53.083324px;
+      rotate: 15deg;
+      transform-box: fill-box;
+      transform-origin: 14.78px 5.54px;
+    }
+
+    .rupa-nhj0__file-light {
+      transform-box: fill-box;
+      transform-origin: 50% 100%;
+      animation: rupa-nhj0-loop-file-light-translate-y 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__path-16 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-17 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-7 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-18 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-19 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__ellipse-11 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__rectangle-8 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+    }
+
+    .rupa-nhj0__path-20 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-path-20-rotate 4s linear infinite both,
+        rupa-nhj0-loop-path-20-scale-x 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__path-21 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-path-21-rotate 4s linear infinite both,
+        rupa-nhj0-loop-path-21-scale-x 4s ease-out infinite both;
+    }
+
+    .rupa-nhj0__ellipse-12 {
+      translate: -200px -57px;
+      transform-box: fill-box;
+      transform-origin: 50% 50%;
+      animation: rupa-nhj0-loop-ellipse-12-opacity 4s infinite both;
+    }
+
+    @keyframes rupa-nhj0-loop-ellipse-1-translate-y {
+      from {
+        translate: -200px -57px;
+      }
+      50% {
+        translate: -200px -52px;
+      }
+      to {
+        translate: -200px -57px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-ellipse-2-translate-y {
+      from {
+        translate: -200px -57px;
+      }
+      50% {
+        translate: -200px -62px;
+      }
+      to {
+        translate: -200px -57px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-ellipse-3-translate-y {
+      from {
+        translate: -200px -57px;
+      }
+      50% {
+        translate: -200px -61px;
+      }
+      to {
+        translate: -200px -57px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-ellipse-4-translate-y {
+      from {
+        translate: -200px -57px;
+      }
+      50% {
+        translate: -200px -53px;
+      }
+      to {
+        translate: -200px -57px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-file-heavy-translate-y {
+      from {
+        translate: 0px 0px;
+      }
+      50% {
+        translate: 0px -5px;
+      }
+      to {
+        translate: 0px 0px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-file-heavy-scale-x {
+      from {
+        scale: 1 1;
+      }
+      12.5% {
+        scale: 1 1;
+      }
+      18.75% {
+        scale: 1.03 0.94;
+        animation-timing-function: linear(0 0%, 0.007609 1.1%, 0.031423 2.3%, 0.074058 3.65%, 0.140117 5.225%, 0.241267 7.225%, 0.595187 13.525%, 0.719389 15.975%, 0.817652 18.2%, 0.897627 20.35%, 0.962435 22.5%, 1.013555 24.7%, 1.052223 27.025%, 1.078821 29.575%, 1.092651 32.45%, 1.094501 34.1029%, 1.086124 38.125%, 1.016396 52.425%, 0.997015 59.475%, 0.990459 68.2878%, 1 100%);
+      }
+      32.5% {
+        scale: 1 1;
+      }
+      to {
+        scale: 1 1;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-path-6-stroke-dashoffset {
+      from {
+        stroke-dashoffset: 0px;
+      }
+      to {
+        stroke-dashoffset: -56px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-path-7-translate-x {
+      from {
+        translate: -200px -57px;
+      }
+      25% {
+        translate: -200px -57px;
+      }
+      32.5% {
+        translate: -193px -57px;
+        animation-timing-function: linear(0 0%, 0.007516 1%, 0.031447 2.1%, 0.073142 3.3%, 0.137982 4.7%, 0.234944 6.425%, 0.41484 9.25%, 0.626266 12.55%, 0.752291 14.725%, 0.851041 16.675%, 0.931347 18.55%, 0.996652 20.425%, 1.048354 22.35%, 1.086668 24.35%, 1.112272 26.5%, 1.124865 28.9%, 1.126006 29.9451%, 1.117857 33.025%, 1.085613 37.725%, 1.024639 45.6%, 0.997794 50.925%, 0.984948 56.675%, 0.983407 59.9432%, 1.00061 84.775%, 1 100%);
+      }
+      47.5% {
+        translate: -200px -57px;
+      }
+      to {
+        translate: -200px -57px;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-file-light-2-rotate {
+      from {
+        rotate: 0deg;
+      }
+      35% {
+        rotate: 0deg;
+      }
+      43.75% {
+        rotate: -6deg;
+        animation-timing-function: linear(0 0%, 0.007414 0.9%, 0.030673 1.875%, 0.071871 2.95%, 0.134867 4.175%, 0.227514 5.65%, 0.378336 7.75%, 0.645975 11.35%, 0.777914 13.3%, 0.880492 15.025%, 0.963904 16.675%, 1.031073 18.3%, 1.084034 19.95%, 1.123261 21.65%, 1.149314 23.45%, 1.162041 25.425%, 1.163164 26.259%, 1.15509 28.675%, 1.126461 31.875%, 1.031399 40.05%, 0.997684 44.15%, 0.979025 48.3%, 0.973681 52.5051%, 0.983447 60.1%, 1.002006 71.725%, 1.004725 78.8327%, 1 100%);
+      }
+      67.5% {
+        rotate: 0deg;
+      }
+      to {
+        rotate: 0deg;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-file-light-3-rotate {
+      from {
+        rotate: 0deg;
+      }
+      35% {
+        rotate: 0deg;
+      }
+      43.75% {
+        rotate: 6deg;
+        animation-timing-function: linear(0 0%, 0.007414 0.9%, 0.030673 1.875%, 0.071871 2.95%, 0.134867 4.175%, 0.227514 5.65%, 0.378336 7.75%, 0.645975 11.35%, 0.777914 13.3%, 0.880492 15.025%, 0.963904 16.675%, 1.031073 18.3%, 1.084034 19.95%, 1.123261 21.65%, 1.149314 23.45%, 1.162041 25.425%, 1.163164 26.259%, 1.15509 28.675%, 1.126461 31.875%, 1.031399 40.05%, 0.997684 44.15%, 0.979025 48.3%, 0.973681 52.5051%, 0.983447 60.1%, 1.002006 71.725%, 1.004725 78.8327%, 1 100%);
+      }
+      67.5% {
+        rotate: 0deg;
+      }
+      to {
+        rotate: 0deg;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-file-light-translate-y {
+      from {
+        translate: 0px 0px;
+        scale: 1 1;
+      }
+      32.5% {
+        translate: 0px 0px;
+        scale: 1 1;
+      }
+      40% {
+        translate: 0px -7px;
+        scale: 1.05 1.05;
+        animation-timing-function: linear(0 0%, 0.007414 0.9%, 0.030673 1.875%, 0.071871 2.95%, 0.134867 4.175%, 0.227514 5.65%, 0.378336 7.75%, 0.645975 11.35%, 0.777914 13.3%, 0.880492 15.025%, 0.963904 16.675%, 1.031073 18.3%, 1.084034 19.95%, 1.123261 21.65%, 1.149314 23.45%, 1.162041 25.425%, 1.163164 26.259%, 1.15509 28.675%, 1.126461 31.875%, 1.031399 40.05%, 0.997684 44.15%, 0.979025 48.3%, 0.973681 52.5051%, 0.983447 60.1%, 1.002006 71.725%, 1.004725 78.8327%, 1 100%);
+      }
+      60% {
+        translate: 0px 0px;
+        scale: 1 1;
+      }
+      to {
+        translate: 0px 0px;
+        scale: 1 1;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-path-20-rotate {
+      from {
+        rotate: 0deg;
+      }
+      to {
+        rotate: 180deg;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-path-20-scale-x {
+      from {
+        scale: 1 1;
+      }
+      42.5% {
+        scale: 1 1;
+      }
+      48.75% {
+        scale: 1.35 1.35;
+        animation-timing-function: linear(0 0%, 0.007414 0.9%, 0.030673 1.875%, 0.071871 2.95%, 0.134867 4.175%, 0.227514 5.65%, 0.378336 7.75%, 0.645975 11.35%, 0.777914 13.3%, 0.880492 15.025%, 0.963904 16.675%, 1.031073 18.3%, 1.084034 19.95%, 1.123261 21.65%, 1.149314 23.45%, 1.162041 25.425%, 1.163164 26.259%, 1.15509 28.675%, 1.126461 31.875%, 1.031399 40.05%, 0.997684 44.15%, 0.979025 48.3%, 0.973681 52.5051%, 0.983447 60.1%, 1.002006 71.725%, 1.004725 78.8327%, 1 100%);
+      }
+      65% {
+        scale: 1 1;
+      }
+      to {
+        scale: 1 1;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-path-21-rotate {
+      from {
+        rotate: 0deg;
+      }
+      to {
+        rotate: -180deg;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-path-21-scale-x {
+      from {
+        scale: 1 1;
+      }
+      46.25% {
+        scale: 1 1;
+      }
+      52.5% {
+        scale: 1.45 1.45;
+        animation-timing-function: linear(0 0%, 0.007414 0.9%, 0.030673 1.875%, 0.071871 2.95%, 0.134867 4.175%, 0.227514 5.65%, 0.378336 7.75%, 0.645975 11.35%, 0.777914 13.3%, 0.880492 15.025%, 0.963904 16.675%, 1.031073 18.3%, 1.084034 19.95%, 1.123261 21.65%, 1.149314 23.45%, 1.162041 25.425%, 1.163164 26.259%, 1.15509 28.675%, 1.126461 31.875%, 1.031399 40.05%, 0.997684 44.15%, 0.979025 48.3%, 0.973681 52.5051%, 0.983447 60.1%, 1.002006 71.725%, 1.004725 78.8327%, 1 100%);
+      }
+      68.75% {
+        scale: 1 1;
+      }
+      to {
+        scale: 1 1;
+      }
+    }
+
+    @keyframes rupa-nhj0-loop-ellipse-12-opacity {
+      from {
+        opacity: 1;
+      }
+      45% {
+        opacity: 1;
+      }
+      52.5% {
+        opacity: 0.2;
+      }
+      62.5% {
+        opacity: 1;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .rupa-nhj0, .rupa-nhj0 * {
+        animation: none;
+      }
+    }
+  </style>
+  <clipPath id="rupa-nhj0--clip"><rect width="700" height="200"/></clipPath>
+  <g clip-path="url(#rupa-nhj0--clip)">
+    <rect class="rupa-nhj0--background" width="700" height="200" fill="#f2f6fa"/>
+    <g class="rupa-nhj0__index">
+      <g class="rupa-nhj0__decor">
+        <ellipse class="rupa-nhj0__ellipse-1" cx="92" cy="66" rx="40" ry="40" fill="#ffffff" stroke="none"/>
+        <ellipse class="rupa-nhj0__ellipse-2" cx="618" cy="146" rx="28" ry="28" fill="#ffffff" stroke="none"/>
+        <ellipse class="rupa-nhj0__ellipse-3" cx="104" cy="160" rx="6" ry="6" fill="#8b7cf6" stroke="none"/>
+        <ellipse class="rupa-nhj0__ellipse-4" cx="60" cy="124" rx="4" ry="4" fill="#ffd166" stroke="none"/>
+        <ellipse class="rupa-nhj0__ellipse-5" cx="640" cy="44" rx="5" ry="5" fill="#8b7cf6" stroke="none"/>
+      </g>
+      <g class="rupa-nhj0__ground">
+        <ellipse class="rupa-nhj0__ellipse-6" cx="191" cy="186" rx="70" ry="7" fill="#d3dfeb" stroke="none"/>
+        <ellipse class="rupa-nhj0__ellipse-7" cx="488" cy="184" rx="90" ry="7" fill="#d3dfeb" stroke="none"/>
+      </g>
+      <g class="rupa-nhj0__file-heavy">
+        <path class="rupa-nhj0__path-1" d="M 152 32 L 226 32 L 250 56 L 250 160 C 250 168 246 172 238 172 L 152 172 C 144 172 140 168 140 160 L 140 44 C 140 36 144 32 152 32 Z" fill="#d3dfeb" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-2" d="M 142 40 L 216 40 L 240 64 L 240 168 C 240 176 236 180 228 180 L 142 180 C 134 180 130 176 130 168 L 130 52 C 130 44 134 40 142 40 Z" fill="#ffffff" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-3" d="M 216 40 L 216 59 C 216 62.333333 217.666667 64 221 64 L 240 64 L 216 40 Z" fill="#d3dfeb" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <rect class="rupa-nhj0__rectangle-1" x="143" y="53" width="37.4" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__path-4" d="M 149 71 L 221 71 C 225 71 227 73 227 77 L 227 115 C 227 119 225 121 221 121 L 149 121 C 145 121 143 119 143 115 L 143 77 C 143 73 145 71 149 71 Z" fill="#8b7cf6" stroke="none" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-5" d="M 143 114 L 169.9 92 L 185 104 L 201.8 95 L 227 114 L 227 115 C 227 119 225 121 221 121 L 149 121 C 145 121 143 119 143 115 L 143 114 Z" fill="#f25c54" stroke="none" fill-rule="nonzero"/>
+        <ellipse class="rupa-nhj0__ellipse-8" cx="208.5" cy="85" rx="6.5" ry="6.5" fill="#ffd166" stroke="none"/>
+        <rect class="rupa-nhj0__rectangle-2" x="143" y="130.8" width="52.1" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+      </g>
+      <g class="rupa-nhj0__trail">
+        <path class="rupa-nhj0__path-6" d="M 268 102 C 322 76 322 112 364 112" fill="none" stroke="#f25c54" stroke-width="6" stroke-linecap="round" stroke-linejoin="miter" stroke-dasharray="1 13" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-7" d="M 365 101 L 376 112 L 365 123" fill="none" stroke="#f25c54" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+      </g>
+      <g class="rupa-nhj0__file-light-2">
+        <path class="rupa-nhj0__path-8" d="M 452 50 L 515 50 L 536 71 L 536 162 C 536 170 532 174 524 174 L 452 174 C 444 174 440 170 440 162 L 440 62 C 440 54 444 50 452 50 Z" fill="#ffffff" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-9" d="M 515 50 L 515 66 C 515 69.333333 516.666667 71 520 71 L 536 71 L 515 50 Z" fill="#d3dfeb" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <rect class="rupa-nhj0__rectangle-3" x="452" y="62" width="32.6" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__path-10" d="M 458 77 L 518 77 C 522 77 524 79 524 83 L 524 116 C 524 120 522 122 518 122 L 458 122 C 454 122 452 120 452 116 L 452 83 C 452 79 454 77 458 77 Z" fill="#8b7cf6" stroke="none" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-11" d="M 452 115.7 L 475 95.9 L 488 106.7 L 502.4 98.6 L 524 115.7 L 524 116 C 524 120 522 122 518 122 L 458 122 C 454 122 452 120 452 116 L 452 115.7 Z" fill="#ffd166" stroke="none" fill-rule="nonzero"/>
+        <ellipse class="rupa-nhj0__ellipse-9" cx="508.2" cy="89.6" rx="5.9" ry="5.9" fill="#ffffff" stroke="none"/>
+        <rect class="rupa-nhj0__rectangle-4" x="452" y="130.7" width="44.6" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__text-1" d="M 477.03 161.8 C 476.24 161.8 475.57 161.68 475 161.45 C 474.44 161.22 473.98 160.86 473.62 160.37 C 473.25 159.88 472.97 159.23 472.76 158.43 L 475.39 157.92 C 475.5 158.49 475.66 158.92 475.88 159.21 C 476.09 159.49 476.44 159.64 476.93 159.64 C 477.41 159.64 477.75 159.51 477.96 159.25 C 478.17 158.99 478.27 158.63 478.27 158.16 L 478.27 153.3 L 473.96 153.3 L 473.96 151.05 L 480.91 151.05 L 480.91 158.16 C 480.91 158.92 480.8 159.55 480.56 160.03 C 480.32 160.5 480.01 160.87 479.63 161.13 C 479.24 161.38 478.82 161.56 478.37 161.65 C 477.92 161.75 477.47 161.8 477.03 161.8 Z M 482.84 161.6 L 482.84 151.05 L 488.15 151.05 C 489.42 151.05 490.38 151.32 491.01 151.86 C 491.65 152.4 491.96 153.2 491.96 154.28 C 491.96 155.35 491.62 156.15 490.92 156.69 C 490.23 157.23 489.18 157.5 487.78 157.5 L 485.48 157.5 L 485.48 161.6 L 482.84 161.6 Z M 485.48 155.47 L 487.96 155.47 C 488.4 155.47 488.74 155.37 488.98 155.16 C 489.22 154.95 489.34 154.66 489.34 154.28 C 489.34 153.92 489.22 153.63 488.99 153.41 C 488.75 153.19 488.39 153.08 487.9 153.08 L 485.48 153.08 L 485.48 155.47 Z M 498.21 161.8 C 497.04 161.8 496.06 161.57 495.26 161.12 C 494.46 160.67 493.85 160.04 493.44 159.23 C 493.03 158.42 492.82 157.47 492.82 156.39 C 492.82 155.29 493.03 154.33 493.44 153.5 C 493.85 152.67 494.44 152.02 495.22 151.55 C 496 151.09 496.94 150.86 498.05 150.86 C 498.8 150.86 499.49 150.97 500.13 151.2 C 500.76 151.43 501.31 151.78 501.78 152.25 C 502.24 152.73 502.58 153.33 502.8 154.06 L 500.14 154.71 C 500 154.16 499.75 153.75 499.39 153.49 C 499.03 153.23 498.59 153.1 498.07 153.1 C 497.54 153.1 497.08 153.24 496.71 153.5 C 496.33 153.76 496.05 154.14 495.86 154.63 C 495.68 155.13 495.58 155.72 495.58 156.42 C 495.58 157.02 495.66 157.56 495.83 158.03 C 495.99 158.51 496.27 158.88 496.65 159.15 C 497.04 159.41 497.56 159.55 498.23 159.55 C 498.55 159.55 498.9 159.5 499.28 159.41 C 499.66 159.32 499.99 159.13 500.27 158.85 L 500.27 157.18 L 501.29 157.82 L 497.44 157.82 L 497.44 155.7 L 502.8 155.7 L 502.8 160.03 C 502.34 160.53 501.83 160.91 501.27 161.16 C 500.72 161.42 500.17 161.59 499.63 161.67 C 499.1 161.76 498.62 161.8 498.21 161.8 Z" fill="#13223a" stroke="none" fill-rule="nonzero"/>
+      </g>
+      <g class="rupa-nhj0__file-light-3">
+        <path class="rupa-nhj0__path-12" d="M 452 50 L 515 50 L 536 71 L 536 162 C 536 170 532 174 524 174 L 452 174 C 444 174 440 170 440 162 L 440 62 C 440 54 444 50 452 50 Z" fill="#ffffff" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-13" d="M 515 50 L 515 66 C 515 69.333333 516.666667 71 520 71 L 536 71 L 515 50 Z" fill="#d3dfeb" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <rect class="rupa-nhj0__rectangle-5" x="452" y="62" width="32.6" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__path-14" d="M 458 77 L 518 77 C 522 77 524 79 524 83 L 524 116 C 524 120 522 122 518 122 L 458 122 C 454 122 452 120 452 116 L 452 83 C 452 79 454 77 458 77 Z" fill="#f25c54" stroke="none" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-15" d="M 452 115.7 L 475 95.9 L 488 106.7 L 502.4 98.6 L 524 115.7 L 524 116 C 524 120 522 122 518 122 L 458 122 C 454 122 452 120 452 116 L 452 115.7 Z" fill="#ffd166" stroke="none" fill-rule="nonzero"/>
+        <ellipse class="rupa-nhj0__ellipse-10" cx="508.2" cy="89.6" rx="5.9" ry="5.9" fill="#ffffff" stroke="none"/>
+        <rect class="rupa-nhj0__rectangle-6" x="452" y="130.7" width="44.6" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__text-2" d="M 479.57 164.38 C 478.86 164.38 478.34 164.22 478 163.91 C 477.65 163.59 477.48 163.12 477.48 162.49 L 477.48 161.09 L 479.93 161.09 L 479.93 162.13 C 479.93 162.3 479.95 162.41 479.99 162.46 C 480.04 162.52 480.14 162.54 480.29 162.54 L 481.5 162.54 L 481.5 164.38 L 479.57 164.38 Z M 478.72 161.8 C 477.62 161.8 476.68 161.58 475.88 161.13 C 475.09 160.69 474.47 160.06 474.04 159.24 C 473.61 158.42 473.4 157.45 473.4 156.33 C 473.4 155.2 473.61 154.23 474.04 153.41 C 474.47 152.6 475.09 151.97 475.88 151.52 C 476.68 151.08 477.62 150.86 478.72 150.86 C 479.81 150.86 480.76 151.08 481.55 151.52 C 482.35 151.97 482.96 152.6 483.39 153.41 C 483.82 154.23 484.03 155.2 484.03 156.33 C 484.03 157.45 483.82 158.42 483.39 159.24 C 482.96 160.06 482.35 160.69 481.55 161.13 C 480.76 161.58 479.81 161.8 478.72 161.8 Z M 478.71 159.55 C 479.26 159.55 479.72 159.42 480.1 159.17 C 480.48 158.91 480.77 158.55 480.97 158.07 C 481.17 157.59 481.27 157.01 481.27 156.33 C 481.27 155.64 481.17 155.06 480.97 154.58 C 480.77 154.1 480.48 153.74 480.1 153.48 C 479.72 153.23 479.26 153.1 478.71 153.1 C 478.17 153.1 477.71 153.23 477.33 153.48 C 476.95 153.74 476.66 154.1 476.46 154.58 C 476.25 155.06 476.15 155.64 476.15 156.33 C 476.15 157.01 476.25 157.59 476.46 158.07 C 476.66 158.55 476.95 158.91 477.33 159.17 C 477.71 159.42 478.17 159.55 478.71 159.55 Z M 490.6 161.8 C 489.51 161.8 488.56 161.58 487.77 161.13 C 486.97 160.69 486.36 160.06 485.93 159.24 C 485.5 158.42 485.28 157.45 485.28 156.33 C 485.28 155.2 485.5 154.23 485.93 153.41 C 486.36 152.6 486.97 151.97 487.77 151.52 C 488.56 151.08 489.51 150.86 490.6 150.86 C 491.69 150.86 492.64 151.08 493.44 151.52 C 494.23 151.97 494.84 152.6 495.27 153.41 C 495.7 154.23 495.92 155.2 495.92 156.33 C 495.92 157.45 495.7 158.42 495.27 159.24 C 494.84 160.06 494.23 160.69 493.44 161.13 C 492.64 161.58 491.69 161.8 490.6 161.8 Z M 490.59 159.55 C 491.14 159.55 491.6 159.42 491.99 159.17 C 492.37 158.91 492.66 158.55 492.86 158.07 C 493.06 157.59 493.16 157.01 493.16 156.33 C 493.16 155.64 493.06 155.06 492.86 154.58 C 492.66 154.1 492.37 153.74 491.99 153.48 C 491.6 153.23 491.14 153.1 490.59 153.1 C 490.06 153.1 489.6 153.23 489.22 153.48 C 488.84 153.74 488.54 154.1 488.34 154.58 C 488.14 155.06 488.04 155.64 488.04 156.33 C 488.04 157.01 488.14 157.59 488.34 158.07 C 488.54 158.55 488.84 158.91 489.22 159.17 C 489.6 159.42 490.06 159.55 490.59 159.55 Z M 496.81 161.6 L 496.81 159.4 L 498.3 159.4 L 498.3 153.26 L 496.81 153.26 L 496.81 151.05 L 502.43 151.05 L 502.43 153.26 L 500.94 153.26 L 500.94 159.4 L 502.43 159.4 L 502.43 161.6 L 496.81 161.6 Z" fill="#13223a" stroke="none" fill-rule="nonzero"/>
+      </g>
+      <g class="rupa-nhj0__file-light">
+        <path class="rupa-nhj0__path-16" d="M 452 50 L 515 50 L 536 71 L 536 162 C 536 170 532 174 524 174 L 452 174 C 444 174 440 170 440 162 L 440 62 C 440 54 444 50 452 50 Z" fill="#ffffff" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-17" d="M 515 50 L 515 66 C 515 69.333333 516.666667 71 520 71 L 536 71 L 515 50 Z" fill="#d3dfeb" stroke="#13223a" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <rect class="rupa-nhj0__rectangle-7" x="452" y="62" width="32.6" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__path-18" d="M 458 77 L 518 77 C 522 77 524 79 524 83 L 524 116 C 524 120 522 122 518 122 L 458 122 C 454 122 452 120 452 116 L 452 83 C 452 79 454 77 458 77 Z" fill="#ffd166" stroke="none" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-19" d="M 452 115.7 L 475 95.9 L 488 106.7 L 502.4 98.6 L 524 115.7 L 524 116 C 524 120 522 122 518 122 L 458 122 C 454 122 452 120 452 116 L 452 115.7 Z" fill="#f25c54" stroke="none" fill-rule="nonzero"/>
+        <ellipse class="rupa-nhj0__ellipse-11" cx="508.2" cy="89.6" rx="5.9" ry="5.9" fill="#ffffff" stroke="none"/>
+        <rect class="rupa-nhj0__rectangle-8" x="452" y="130.7" width="44.6" height="6" rx="3" ry="3" fill="#d3dfeb" stroke="none"/>
+        <path class="rupa-nhj0__text-3" d="M 272.37 104.6 L 272.37 94.05 L 277.68 94.05 C 278.95 94.05 279.91 94.32 280.54 94.86 C 281.18 95.4 281.5 96.2 281.5 97.28 C 281.5 98.35 281.15 99.15 280.46 99.69 C 279.76 100.23 278.71 100.5 277.31 100.5 L 275.01 100.5 L 275.01 104.6 L 272.37 104.6 Z M 275.01 98.47 L 277.49 98.47 C 277.93 98.47 278.27 98.37 278.51 98.16 C 278.75 97.95 278.87 97.66 278.87 97.28 C 278.87 96.92 278.75 96.63 278.52 96.41 C 278.28 96.19 277.92 96.08 277.43 96.08 L 275.01 96.08 L 275.01 98.47 Z M 282.8 104.6 L 282.8 94.05 L 286.62 94.05 L 290.98 103.48 L 290.08 103.52 L 290.08 94.05 L 292.59 94.05 L 292.59 104.6 L 288.84 104.6 L 284.37 95.12 L 285.32 95.07 L 285.32 104.6 L 282.8 104.6 Z M 299.4 104.8 C 298.24 104.8 297.25 104.57 296.45 104.12 C 295.65 103.67 295.04 103.04 294.63 102.23 C 294.22 101.42 294.01 100.47 294.01 99.39 C 294.01 98.29 294.22 97.33 294.63 96.5 C 295.04 95.67 295.63 95.02 296.41 94.55 C 297.19 94.09 298.13 93.86 299.24 93.86 C 299.99 93.86 300.68 93.97 301.32 94.2 C 301.96 94.43 302.51 94.78 302.97 95.25 C 303.43 95.73 303.78 96.33 304 97.06 L 301.34 97.71 C 301.19 97.16 300.94 96.75 300.58 96.49 C 300.23 96.23 299.79 96.1 299.26 96.1 C 298.73 96.1 298.27 96.24 297.9 96.5 C 297.52 96.76 297.24 97.14 297.06 97.63 C 296.87 98.13 296.77 98.72 296.77 99.42 C 296.77 100.02 296.86 100.56 297.02 101.03 C 297.18 101.51 297.46 101.88 297.84 102.15 C 298.23 102.41 298.76 102.55 299.43 102.55 C 299.74 102.55 300.09 102.5 300.47 102.41 C 300.85 102.32 301.18 102.13 301.46 101.85 L 301.46 100.18 L 302.49 100.82 L 298.63 100.82 L 298.63 98.7 L 304 98.7 L 304 103.03 C 303.53 103.53 303.02 103.91 302.47 104.16 C 301.91 104.42 301.36 104.59 300.82 104.67 C 300.29 104.76 299.81 104.8 299.4 104.8 Z" fill="#13223a" stroke="none" fill-rule="nonzero"/>
+      </g>
+      <g class="rupa-nhj0__sparkle">
+        <path class="rupa-nhj0__path-20" d="M 612 42 C 613.866667 49.466667 618.533333 54.133333 626 56 C 618.533333 57.866667 613.866667 62.533333 612 70 C 610.133333 62.533333 605.466667 57.866667 598 56 C 605.466667 54.133333 610.133333 49.466667 612 42 Z" fill="#ffd166" stroke="#13223a" stroke-width="2.5" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <path class="rupa-nhj0__path-21" d="M 640 83 C 641.2 87.8 644.2 90.8 649 92 C 644.2 93.2 641.2 96.2 640 101 C 638.8 96.2 635.8 93.2 631 92 C 635.8 90.8 638.8 87.8 640 83 Z" fill="#ffd166" stroke="#13223a" stroke-width="2.5" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="none" stroke-dashoffset="0" fill-rule="nonzero"/>
+        <ellipse class="rupa-nhj0__ellipse-12" cx="608" cy="120" rx="4" ry="4" fill="#f25c54" stroke="none"/>
+      </g>
+    </g>
+  </g>
+</svg>

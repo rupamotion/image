@@ -55,18 +55,30 @@ GitHub creates an environment that does not exist when a job first names it, wit
 
 ### npm and crates.io
 
+The READMEs shown on npm and crates.io link to the website, and a published README can only be changed with a new version. Before the first release, check that <https://rupamotion.com/image/> and its documentation are online ([Deploying the web app](deploying.md)).
+
 Publishing uses **trusted publishing** (OIDC): no npm or crates.io tokens are stored in GitHub.
 
-Trusted publishing can only be configured for a package that already exists. The first release of each package is therefore published once by hand, as described [below](#first-release). After that, configure it as follows:
+Trusted publishing can only be configured for a package that already exists. The first release of each package is therefore published once by hand, as described [below](#first-release). Configure it **shortly before the second release**, because npm drops a configuration that has not published anything within two days:
 
-- **npm**: for `@rupamotion/image` and each `@rupamotion/image-<platform>` package, open _Settings → Trusted publishing_ on npmjs.com and add the GitHub repository `rupamotion/image`, workflow `release.yml`, environment `release`.
+- **npm**: needs npm 11.15 or newer and two-factor authentication. In Git Bash or another shell, after `npm login`:
+
+  ```sh
+  for package in image image-{win32-{x64,arm64}-msvc,darwin-{x64,arm64},linux-{x64,arm64}-{gnu,musl}}; do
+    npm trust github "@rupamotion/$package" --repo rupamotion/image --file release.yml --env release --allow-publish --yes
+    sleep 2
+  done
+  ```
+
+  When npm asks for the second factor, choose to skip it for the next five minutes. The same can be set on npmjs.com, under _Settings → Trusted publishing_ of each package.
+
 - **crates.io**: for each of the eight published crates (`rupamotion-image`, and `rupamotion-image-` followed by `core`, `basic`, `png`, `jpeg`, `webp`, `metrics` and `cli`), open _Settings → Trusted Publishing_ and add the same repository, workflow and environment.
 
 Platform packages are listed in `TARGETS` in `xtask/src/main.rs`.
 
 ## First release
 
-Follow the steps above up to pushing the tag. The workflow builds, tests and packs everything, then its npm job fails, since trusted publishing does not exist yet, and the jobs after it are skipped. Publish by hand what it packed, then let it finish. You need `gh`, and a clean checkout of the tag for the crates.
+Follow the steps above up to pushing the tag. The workflow builds, tests and packs everything, then waits for approval of the npm job. **Do not approve it yet**: it could not publish, since trusted publishing does not exist yet. Publish by hand what was packed, then let the run finish. You need `gh`, and a clean checkout of the tag for the crates.
 
 1. **npm.** Download the packed packages and publish them, the platform packages first, since the main package depends on them. `<run-id>` is the number of the release run (`gh run list --workflow release.yml`). The files were packed on Linux, so this also works from Windows (in Git Bash).
 
@@ -87,6 +99,6 @@ Follow the steps above up to pushing the tag. The workflow builds, tests and pac
    cargo publish --workspace --locked
    ```
 
-3. Set up trusted publishing as above, so that later releases only need a tag. Then log out: `npm logout` and `cargo logout`.
+3. **Finish the run**: approve the npm job, then the crates.io job. They find everything published, and the GitHub release is created. If a job was approved too early and failed, use `gh run rerun <run-id> --failed`.
 
-4. **Finish the run**: `gh run rerun <run-id> --failed`. The npm and crates.io jobs find everything published, and the GitHub release is created.
+4. Log out with `npm logout` and `cargo logout`, and delete the crates.io token.

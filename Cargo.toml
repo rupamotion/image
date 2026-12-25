@@ -9,6 +9,7 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/rupamotion/image"
+homepage = "https://rupamotion.com/image/"
 
 [workspace.dependencies]
 # Internal crates. All share one version (lockstep releases, see `cargo xtask version`).

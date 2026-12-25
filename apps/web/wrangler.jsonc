@@ -4,6 +4,10 @@
 {
   "name": "rupamotion-image",
   "compatibility_date": "2026-12-01",
+  // Served only at rupamotion.com/image, by routes set in the dashboard: the
+  // pages' security policy would block the converter at another address.
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
