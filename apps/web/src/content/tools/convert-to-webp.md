@@ -28,4 +28,4 @@ WebP was made for the web. A lossy WebP keeps a photo looking the same in fewer 
 
 Both encoders were written for this project. Lossy files choose a prediction for each block of the picture by weighing error against size, use finer steps in smooth areas, where loss shows most, and keep the loop filter strength that looks closest to your image. Lossless files try a palette, prediction and color transforms and find repeated pixels, then the result is decoded and checked against your image.
 
-A 16-bit image is rounded to 8 bits per channel, the most WebP stores. Color profiles and metadata are not carried over from other formats. Everything runs on your device: the images are never uploaded.
+A 16-bit image is rounded to 8 bits per channel, the most WebP stores. The color profile of a PNG or JPEG is kept, so colors look the same. Metadata, such as where a photo was taken, is not carried over. Everything runs on your device: the images are never uploaded.

@@ -35,7 +35,7 @@ pub enum Format {
 
 impl Format {
     /// Every known format.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: &'static [Self] = &[
         Self::Png,
         Self::Jpeg,
         Self::WebP,
@@ -167,14 +167,15 @@ impl Format {
     pub fn from_extension(extension: &str) -> Option<Self> {
         let extension = extension.strip_prefix('.').unwrap_or(extension);
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|format| format.extensions().iter().any(|e| e.eq_ignore_ascii_case(extension)))
     }
 
     /// Looks up a format by its [`id`](Self::id), ignoring case.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|format| format.id().eq_ignore_ascii_case(id))
+        Self::ALL.iter().copied().find(|format| format.id().eq_ignore_ascii_case(id))
     }
 }
 
@@ -285,7 +286,7 @@ mod tests {
         assert_eq!(Format::from_extension(".webp"), Some(Format::WebP));
         assert_eq!(Format::from_extension("txt"), None);
         assert_eq!(Format::from_id("JXL"), Some(Format::JpegXl));
-        for format in Format::ALL {
+        for &format in Format::ALL {
             assert_eq!(Format::from_id(format.id()), Some(format));
             assert_eq!(Format::from_extension(format.extensions()[0]), Some(format));
         }

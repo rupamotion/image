@@ -1,16 +1,19 @@
 //! The `convert` and `optimize` commands: read files, transform them, write results.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rupamotion_image::{
-    Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, can_decode, can_optimize,
-    decode_as, detect_format, encode_with, optimize,
+    ConvertOptions, Effort, Format, Limits, OptimizeOptions, can_decode, can_optimize,
+    convert_with, detect_format, dimensions, optimize,
 };
 
 use crate::output::{format_change, format_size, json_string};
+use crate::plan::plan;
+use crate::write::write_atomically;
 
 /// What to do with each input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +41,8 @@ pub(crate) struct Job {
     pub(crate) keep_metadata: bool,
     /// Lossy mode at this quality; `None` keeps every pixel.
     pub(crate) quality: Option<u8>,
+    /// Largest accepted width × height; `None` for the default.
+    pub(crate) max_pixels: Option<u64>,
     pub(crate) force: bool,
     pub(crate) json: bool,
 }
@@ -59,15 +64,24 @@ pub(crate) fn format_of_path(path: &Path) -> Option<Format> {
     path.extension().and_then(|e| e.to_str()).and_then(Format::from_extension)
 }
 
+/// The format of the file at `path`, given its first bytes. The extension
+/// counts only for TGA, which has no signature: any other file that does not
+/// start like an image is not one.
+pub(crate) fn format_of_file(path: &Path, bytes: &[u8]) -> Option<Format> {
+    detect_format(bytes).or_else(|| {
+        format_of_path(path).filter(|&f| f == Format::Tga && dimensions(bytes, f).is_some())
+    })
+}
+
 /// Processes every input, reporting each result. Exit code 1 if any failed.
 pub(crate) fn run(job: &Job, out: &mut impl Write) -> io::Result<ExitCode> {
     let mut failed = false;
     if job.json {
         out.write_all(b"[")?;
     }
-    for (index, input) in job.inputs.iter().enumerate() {
-        let output = job.output.clone().unwrap_or_else(|| default_output(input, job));
-        let result = process_file(input, &output, job);
+    let mut written = HashSet::new();
+    for (index, (input, output)) in job.inputs.iter().zip(plan(job)).enumerate() {
+        let result = output.and_then(|output| process_file(input, &output, job, &mut written));
         failed |= result.is_err();
         let shown = input.to_string_lossy();
         if job.json {
@@ -118,111 +132,80 @@ fn json_body(result: &Result<Done, String>) -> String {
     }
 }
 
-/// Converting: `<dir>/<stem>.<target extension>`. Optimizing: the same name,
-/// in the output directory, or the input itself in place.
-fn default_output(input: &Path, job: &Job) -> PathBuf {
-    let name = match job.action {
+fn limits(job: &Job) -> Limits {
+    let mut limits = Limits::default();
+    if let Some(max_pixels) = job.max_pixels {
+        limits.max_pixels = max_pixels;
+        // Room for the largest pixels, 16-bit RGBA, so that a raised limit
+        // is not stopped by the one on memory.
+        limits.max_alloc_bytes = limits.max_alloc_bytes.max(max_pixels.saturating_mul(8));
+    }
+    limits
+}
+
+/// The bytes of `job`'s result for one input, with its source and target format.
+fn transform(input: &Path, bytes: &[u8], job: &Job) -> Result<(Vec<u8>, Format, Format), String> {
+    if bytes.is_empty() {
+        return Err(String::from("the file is empty"));
+    }
+    let from = job.from.or_else(|| format_of_file(input, bytes)).ok_or(match job.action {
+        Action::Convert(_) => "unknown image format; use --from to name it",
+        Action::Optimize => "unknown image format",
+    })?;
+    let limits = limits(job);
+    let (result, to) = match job.action {
+        Action::Optimize => {
+            if !can_optimize(from) {
+                return Err(format!(
+                    "optimizing {} is not supported yet; PNG, JPEG and WebP are",
+                    from.name()
+                ));
+            }
+            let mut options = OptimizeOptions::default()
+                .with_effort(job.effort)
+                .with_keep_metadata(job.keep_metadata);
+            options.quality = job.quality;
+            (optimize(bytes, &options, &limits), from)
+        }
         Action::Convert(to) => {
-            let extension = to.extensions().first().copied().unwrap_or("out");
-            Path::new(input.file_stem().unwrap_or_default()).with_extension(extension)
+            if !can_decode(from) {
+                return Err(format!("reading {} is not supported yet", from.name()));
+            }
+            let mut options = ConvertOptions::default().with_from(from).with_effort(job.effort);
+            options.quality = job.quality;
+            (convert_with(bytes, to, &options, &limits), to)
         }
-        Action::Optimize => PathBuf::from(input.file_name().unwrap_or_default()),
     };
-    match &job.out_dir {
-        Some(dir) => dir.join(name),
-        None => input.with_file_name(name),
-    }
+    Ok((result.map_err(|e| e.to_string())?, from, to))
 }
 
-/// Width and height from a PNG or JPEG header, for reports on optimized files.
-fn encoded_size(bytes: &[u8]) -> (u32, u32) {
-    if bytes.starts_with(&[0xFF, 0xD8]) {
-        return jpeg_size(bytes).unwrap_or((0, 0));
-    }
-    let field = |at: usize| {
-        bytes
-            .get(at..at.saturating_add(4))
-            .and_then(|b| b.try_into().ok())
-            .map_or(0, u32::from_be_bytes)
-    };
-    (field(16), field(20))
-}
-
-/// Width and height from a JPEG's start-of-frame segment.
-fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let mut at = 2_usize;
-    loop {
-        let marker = bytes.get(at.checked_add(1)?).copied()?;
-        let length = usize::from(u16::from_be_bytes(
-            bytes.get(at.checked_add(2)?..at.checked_add(4)?)?.try_into().ok()?,
-        ));
-        // SOF0 to SOF15, except DHT (C4), JPG (C8) and DAC (CC).
-        if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            let field = |offset: usize| -> Option<u32> {
-                let start = at.checked_add(offset)?;
-                let pair: [u8; 2] = bytes.get(start..start.checked_add(2)?)?.try_into().ok()?;
-                Some(u32::from(u16::from_be_bytes(pair)))
-            };
-            return Some((field(7)?, field(5)?));
-        }
-        at = at.checked_add(2)?.checked_add(length)?;
-    }
-}
-
-fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> {
+/// `written` holds the files written so far, by their real paths.
+fn process_file(
+    input: &Path,
+    output: &Path,
+    job: &Job,
+    written: &mut HashSet<PathBuf>,
+) -> Result<Done, String> {
     let bytes = fs::read(input).map_err(|e| e.to_string())?;
-    let limits = Limits::default();
-    let from = job
-        .from
-        .or_else(|| detect_format(&bytes))
-        .or_else(|| format_of_path(input))
-        .ok_or("unknown image format; use --from to name it")?;
-    let to = match job.action {
-        Action::Convert(to) => to,
-        Action::Optimize => from,
-    };
+    let (encoded, from, to) = transform(input, &bytes, job)?;
+    let (width, height) =
+        dimensions(&encoded, to).ok_or("internal error: the result has no size")?;
 
-    let (encoded, width, height) = if from == to && can_optimize(from) {
-        let mut options = OptimizeOptions::default();
-        options.effort = job.effort;
-        options.keep_metadata = job.keep_metadata;
-        options.quality = job.quality;
-        let encoded = optimize(&bytes, &options, &limits).map_err(|e| e.to_string())?;
-        let (width, height) = encoded_size(&encoded);
-        (encoded, width, height)
-    } else if job.action == Action::Optimize {
-        return Err(format!("optimizing {} is not supported yet; PNG and JPEG are", from.name()));
-    } else {
-        if !can_decode(from) {
-            return Err(format!("reading {} is not supported yet", from.name()));
-        }
-        let image: Image = decode_as(&bytes, from, &limits).map_err(|e| e.to_string())?;
-        let mut options = EncodeOptions::default();
-        options.effort = job.effort;
-        options.quality = job.quality;
-        let encoded = encode_with(&image, to, &options).map_err(|e| e.to_string())?;
-        (encoded, image.width(), image.height())
-    };
-
-    let same_file = output.exists()
-        && fs::canonicalize(input).is_ok_and(|i| fs::canonicalize(output).is_ok_and(|o| o == i));
-    if output.exists() {
-        if same_file && !job.in_place {
-            return Err(String::from(
-                "output would overwrite the input; use --in-place to replace it",
-            ));
-        }
-        if !same_file && !job.force {
-            return Err(format!(
-                "{} exists; use --force to overwrite it",
-                output.to_string_lossy()
-            ));
-        }
-    }
-    let unchanged = same_file && encoded == bytes;
+    let unchanged = job.in_place && encoded == bytes;
     if !unchanged {
-        write_atomically(output, &encoded)
-            .map_err(|e| format!("cannot write {}: {e}", output.to_string_lossy()))?;
+        let shown = output.to_string_lossy();
+        if let Ok(real) = fs::canonicalize(output) {
+            // The plan found no clash, but some file systems treat more names
+            // as equal than it does. And the file may be new since the plan.
+            if written.contains(&real) {
+                return Err(format!("{shown} was just written from another input"));
+            }
+            if !job.in_place && !job.force {
+                return Err(format!("{shown} exists; use --force to overwrite it"));
+            }
+        }
+        write_atomically(output, &encoded).map_err(|e| format!("cannot write {shown}: {e}"))?;
+        written.extend(fs::canonicalize(output));
     }
 
     Ok(Done {
@@ -235,19 +218,4 @@ fn process_file(input: &Path, output: &Path, job: &Job) -> Result<Done, String> 
         out_bytes: u64::try_from(encoded.len()).unwrap_or(u64::MAX),
         unchanged,
     })
-}
-
-/// Writes to a temporary file next to `path`, then renames it into place, so a
-/// failure never leaves a half-written image behind.
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        fs::create_dir_all(dir)?;
-    }
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    let result = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
 }

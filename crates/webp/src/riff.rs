@@ -2,6 +2,8 @@
 
 use rupamotion_image_core::{Error, Result};
 
+use crate::alloc;
+
 /// One chunk of a WebP file: its four-character code and its payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Chunk<'a> {
@@ -16,8 +18,6 @@ pub(crate) struct Chunk<'a> {
 /// Fails when the RIFF header is missing. A chunk whose data runs past the
 /// end keeps the data that is there; a chunk header cut short is ignored.
 pub(crate) fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>> {
-    let four =
-        |b: &[u8], at: usize| -> Option<[u8; 4]> { b.get(at..at.checked_add(4)?)?.try_into().ok() };
     let (Some(riff), Some(size), Some(webp)) = (four(bytes, 0), four(bytes, 4), four(bytes, 8))
     else {
         return Err(Error::Malformed { reason: "invalid WebP container" });
@@ -25,11 +25,25 @@ pub(crate) fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>> {
     if (&riff, &webp) != (b"RIFF", b"WEBP") {
         return Err(Error::Malformed { reason: "invalid WebP container" });
     }
-    let riff_len = u32::from_le_bytes(size);
-    let end = usize::try_from(riff_len).unwrap_or(usize::MAX).saturating_add(8).min(bytes.len());
-    let mut rest = bytes.get(12..end.max(12)).unwrap_or_default();
+    let riff_len = usize::try_from(u32::from_le_bytes(size)).unwrap_or(usize::MAX);
+    let chunks = walk(bytes, riff_len.saturating_add(8));
+    if frames(&chunks).next().is_none() {
+        // A wrong RIFF size: decoders read an image past it all the same.
+        return Ok(walk(bytes, usize::MAX));
+    }
+    Ok(chunks)
+}
+
+fn four(bytes: &[u8], at: usize) -> Option<[u8; 4]> {
+    bytes.get(at..at.checked_add(4)?)?.try_into().ok()
+}
+
+/// The chunks that start before `end`.
+fn walk(bytes: &[u8], end: usize) -> Vec<Chunk<'_>> {
+    let mut at = 12_usize;
     let mut out = Vec::new();
-    while !rest.is_empty() {
+    while at < end {
+        let Some(rest) = bytes.get(at..) else { break };
         // Trailing bytes too short for a chunk header are ignored, as decoders do.
         let (Some(fourcc), Some(len)) = (four(rest, 0), four(rest, 4)) else {
             break;
@@ -39,10 +53,42 @@ pub(crate) fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>> {
         let data =
             rest.get(8..8_usize.saturating_add(len)).or_else(|| rest.get(8..)).unwrap_or_default();
         out.push(Chunk { fourcc, data });
-        let padded = 8_usize.saturating_add(len).saturating_add(len & 1);
-        rest = rest.get(padded..).unwrap_or_default();
+        at = at.saturating_add(8).saturating_add(len).saturating_add(len & 1);
     }
-    Ok(out)
+    out
+}
+
+/// The data of the first `fourcc` chunk, the one decoders read.
+pub(crate) fn find<'a>(chunks: &[Chunk<'a>], fourcc: [u8; 4]) -> Option<&'a [u8]> {
+    chunks.iter().find(|c| c.fourcc == fourcc).map(|c| c.data)
+}
+
+/// Whether the file has the extended format, the only one in which a color
+/// profile and metadata count.
+pub(crate) fn is_extended(chunks: &[Chunk<'_>]) -> bool {
+    chunks.first().is_some_and(|c| &c.fourcc == b"VP8X")
+}
+
+/// The image data a decoder may read.
+fn frames<'a>(chunks: &[Chunk<'a>]) -> impl Iterator<Item = Bitstream<'a>> {
+    let vp8 = find(chunks, *b"VP8 ").map(|vp8| Bitstream::Lossy { vp8, alpha: None });
+    vp8.into_iter().chain(find(chunks, *b"VP8L").map(Bitstream::Lossless))
+}
+
+/// Width and height in the headers of the image data a decoder may read.
+pub(crate) fn frame_sizes(chunks: &[Chunk<'_>]) -> impl Iterator<Item = (u32, u32)> {
+    frames(chunks).filter_map(|frame| match frame {
+        Bitstream::Lossy { vp8, .. } => {
+            let [w0, w1, h0, h1] = four(vp8, 6)?;
+            let side = |low, high| u32::from(u16::from_le_bytes([low, high]) & 0x3fff);
+            Some((side(w0, w1), side(h0, h1)))
+        }
+        Bitstream::Lossless(vp8l) => {
+            let header = u32::from_le_bytes(four(vp8l, 1)?);
+            let side = |bits: u32| (bits & 0x3fff).saturating_add(1);
+            Some((side(header), side(header >> 14)))
+        }
+    })
 }
 
 /// Appends one chunk, padded to an even length.
@@ -87,16 +133,31 @@ pub(crate) fn write(
     bitstream: Bitstream<'_>,
     extras: Extras<'_>,
 ) -> Result<Vec<u8>> {
-    let alpha = matches!(bitstream, Bitstream::Lossy { alpha: Some(_), .. });
-    let extended = alpha || extras.icc.is_some() || extras.exif.is_some() || extras.xmp.is_some();
-    let mut body = Vec::new();
-    body.extend_from_slice(b"WEBP");
+    let (image, alpha) = match bitstream {
+        Bitstream::Lossless(vp8l) => (vp8l, None),
+        Bitstream::Lossy { vp8, alpha } => (vp8, alpha),
+    };
+    let extended =
+        alpha.is_some() || extras.icc.is_some() || extras.exif.is_some() || extras.xmp.is_some();
+    let parts = [Some(image), alpha, extras.icc, extras.exif, extras.xmp];
+    // Beyond the parts and their headers: the file header and `VP8X`.
+    let room = parts
+        .iter()
+        .flatten()
+        .fold(30, |sum: usize, part| sum.saturating_add(part.len()).saturating_add(9));
+    let mut out = alloc::with_capacity(room)?;
+    // The size is filled in at the end.
+    out.extend_from_slice(b"RIFF\0\0\0\0WEBP");
     if extended {
         let mut flags = 0_u8;
         if extras.icc.is_some() {
             flags |= 0x20;
         }
-        if alpha || matches!(bitstream, Bitstream::Lossless(_)) && has_alpha_hint(bitstream) {
+        // For lossless data, what its own header says.
+        if alpha.is_some()
+            || matches!(bitstream, Bitstream::Lossless(vp8l)
+                if vp8l.get(4).is_some_and(|&b| b & 0x10 != 0))
+        {
             flags |= 0x10;
         }
         if extras.exif.is_some() {
@@ -110,48 +171,49 @@ pub(crate) fn write(
         let [w0, w1, w2, _] = width.saturating_sub(1).to_le_bytes();
         let [h0, h1, h2, _] = height.saturating_sub(1).to_le_bytes();
         vp8x[4..].copy_from_slice(&[w0, w1, w2, h0, h1, h2]);
-        push_chunk(&mut body, *b"VP8X", &vp8x)?;
+        push_chunk(&mut out, *b"VP8X", &vp8x)?;
         if let Some(icc) = extras.icc {
-            push_chunk(&mut body, *b"ICCP", icc)?;
+            push_chunk(&mut out, *b"ICCP", icc)?;
         }
     }
     match bitstream {
-        Bitstream::Lossless(vp8l) => push_chunk(&mut body, *b"VP8L", vp8l)?,
+        Bitstream::Lossless(vp8l) => push_chunk(&mut out, *b"VP8L", vp8l)?,
         Bitstream::Lossy { vp8, alpha } => {
             if let Some(alpha) = alpha {
-                push_chunk(&mut body, *b"ALPH", alpha)?;
+                push_chunk(&mut out, *b"ALPH", alpha)?;
             }
-            push_chunk(&mut body, *b"VP8 ", vp8)?;
+            push_chunk(&mut out, *b"VP8 ", vp8)?;
         }
     }
-    if extended {
-        if let Some(exif) = extras.exif {
-            push_chunk(&mut body, *b"EXIF", exif)?;
-        }
-        if let Some(xmp) = extras.xmp {
-            push_chunk(&mut body, *b"XMP ", xmp)?;
-        }
+    if let Some(exif) = extras.exif {
+        push_chunk(&mut out, *b"EXIF", exif)?;
     }
-    let len = u32::try_from(body.len())
+    if let Some(xmp) = extras.xmp {
+        push_chunk(&mut out, *b"XMP ", xmp)?;
+    }
+    let len = u32::try_from(out.len().saturating_sub(8))
         .map_err(|_| Error::Unrepresentable { reason: "WebP files are limited to 4 GiB" })?;
-    let mut out = Vec::with_capacity(body.len().saturating_add(8));
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(&body);
+    if let Some(size) = out.get_mut(4..8) {
+        size.copy_from_slice(&len.to_le_bytes());
+    }
     Ok(out)
 }
 
-/// Whether a `VP8L` stream's header says alpha is used.
-fn has_alpha_hint(bitstream: Bitstream<'_>) -> bool {
-    match bitstream {
-        Bitstream::Lossless(vp8l) => vp8l.get(4).is_some_and(|&b| b & 0x10 != 0),
-        Bitstream::Lossy { alpha, .. } => alpha.is_some(),
-    }
-}
-
 #[cfg(test)]
-mod tests {
+#[allow(clippy::arithmetic_side_effects)]
+pub(crate) mod tests {
     use super::{Bitstream, Extras, chunks, write};
+
+    /// A file of the given chunks, for what [`write`] never makes.
+    pub(crate) fn container(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut out = b"RIFF\0\0\0\0WEBP".to_vec();
+        for &(fourcc, data) in chunks {
+            super::push_chunk(&mut out, *fourcc, data).unwrap();
+        }
+        let len = u32::try_from(out.len() - 8).unwrap();
+        out[4..8].copy_from_slice(&len.to_le_bytes());
+        out
+    }
 
     #[test]
     fn writes_simple_and_extended_files() {
@@ -181,6 +243,8 @@ mod tests {
         assert_eq!(chunks(b"RIFF\x10\0\0\0WEBPVP8"), Ok(vec![]));
         let cut = chunks(b"RIFF\x10\0\0\0WEBPVP8L\xff\0\0\0ab").unwrap();
         assert_eq!(cut[0].data, b"ab");
+        // A RIFF size of 0 hides the image from no decoder.
+        assert_eq!(chunks(b"RIFF\0\0\0\0WEBPVP8L\x02\0\0\0ab").unwrap()[0].data, b"ab");
         assert!(chunks(b"RIFX\0\0\0\0WEBP").is_err());
     }
 }

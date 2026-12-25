@@ -1,5 +1,5 @@
 <script lang="ts">
-import { type Effort, type Format, type FormatInfo, formats } from "@rupamotion/image";
+import type { Effort, Format, FormatInfo } from "@rupamotion/image";
 import { onMount, type Snippet } from "svelte";
 import {
   FORMAT_NAMES,
@@ -9,22 +9,30 @@ import {
   type ToolConfig,
 } from "../data/tools";
 import { convertInWorker, detectInWorker } from "../lib/converter";
-import { formatSize, stem, total } from "../lib/format";
+import { formatSize, stem } from "../lib/format";
 import { encodeOptions, keepsOriginal } from "../lib/options";
-import { uniqueNames, zip } from "../lib/zip";
+import { announcement, summary } from "../lib/status";
+import { uniqueNames } from "../lib/zip";
+import { zipInWorker } from "../lib/zipper";
 import Compare, { type Views } from "./Compare.svelte";
 import DropZone from "./DropZone.svelte";
-import ResultRow, { type Row } from "./ResultRow.svelte";
+import ResultRow, { type Row, type View } from "./ResultRow.svelte";
 import Segmented from "./Segmented.svelte";
 
 type Props = {
   /** The page's tool: output, modes, effort and the formats it names first. */
   config: ToolConfig;
+  /**
+   * What `formats()` of `@rupamotion/image` lists, passed in at build time:
+   * importing the package here would ship every codec a second time, next to
+   * the worker's.
+   */
+  formats: FormatInfo[];
   /** Shown inside the drop zone, above its text: the page's illustration. */
   children?: Snippet;
 };
 
-let { config, children }: Props = $props();
+let { config, formats, children }: Props = $props();
 
 /** Formats browsers show without help; others are previewed as PNG. */
 const VIEWABLE = new Set<Format>(["png", "bmp", "jpeg", "gif", "webp", "avif", "ico"]);
@@ -55,15 +63,17 @@ let mode = $state<ModeId>((choose ? modesFor("png") : config.modes)[0] ?? "lossl
 let effort = $state<Effort>("default");
 let quality = $state(80);
 let rows = $state<Row[]>([]);
-let loadError = $state<string | null>(null);
-let formatList = $state<FormatInfo[]>([]);
+/** The ZIP of all results: being built, or why that failed. */
+let zipping = $state(false);
+let zipNote = $state("");
+let zipError = $state("");
 /** The row shown in the preview, while it is open. */
 let previewed = $state<Row | null>(null);
 let nextId = 0;
 
 const outputs = $derived(
   (Object.keys(FORMAT_NAMES) as Output[])
-    .filter((id) => formatList.length === 0 || formatList.some((f) => f.id === id && f.encode))
+    .filter((id) => formats.some((f) => f.id === id && f.encode))
     .map((id) => ({ value: id, label: FORMAT_NAMES[id] })),
 );
 const modeOptions = $derived(
@@ -76,19 +86,10 @@ const showQuality = $derived(
 );
 
 const done = $derived(rows.filter((row) => row.status === "done"));
-const summary = $derived.by(() => {
-  const before = done.reduce((sum, row) => sum + row.file.size, 0);
-  const after = done.reduce((sum, row) => sum + (row.output?.size ?? 0), 0);
-  return `${done.length} ${done.length === 1 ? "image" : "images"} · ${total(before, after)}`;
-});
+/** The one text screen readers hear: the latest about the ZIP, else the batch. */
+const status = $derived(zipError || zipNote || announcement(rows));
 
-onMount(() => {
-  formats().then(
-    (list) => (formatList = list),
-    (e) => (loadError = message(e)),
-  );
-  return clear;
-});
+onMount(() => clear);
 
 function message(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -96,34 +97,36 @@ function message(error: unknown): string {
 }
 
 /** TGA has no signature, so fall back to the file extension. */
-function byExtension(list: FormatInfo[], name: string): FormatInfo | undefined {
+function byExtension(name: string): FormatInfo | undefined {
   const extension = name.split(".").pop()?.toLowerCase() ?? "";
-  return list.find((f) => f.extensions.includes(extension));
+  return formats.find((f) => f.extensions.includes(extension));
 }
 
 /** A URL the browser can show for `blob` in `format`. */
-async function viewable(blob: Blob, format: Format | undefined): Promise<string> {
-  if (format && VIEWABLE.has(format)) return URL.createObjectURL(blob);
-  const png = await convertInWorker(new Uint8Array(await blob.arrayBuffer()), "png", {
-    from: format,
-    effort: "fast",
-  });
-  return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+function viewable(blob: Blob, format: Format | undefined): View {
+  const stop = new AbortController();
+  const make = async () => {
+    if (format && VIEWABLE.has(format)) return URL.createObjectURL(blob);
+    const png = await convertInWorker(blob, "png", { from: format, effort: "fast" }, stop.signal);
+    return URL.createObjectURL(new Blob([png], { type: "image/png" }));
+  };
+  return { url: make(), stop };
 }
 
-/** Frees a row's preview URLs, on one side or both. */
-function dropViews(row: Row, side?: "before" | "after") {
-  for (const which of side ? [side] : (["before", "after"] as const)) {
-    void row.views?.[which]?.then(URL.revokeObjectURL, () => {});
-    if (row.views) row.views[which] = undefined;
-  }
+/** Frees one side of a row's preview, and stops making it if it is not ready. */
+function dropView(row: Row, side: "before" | "after") {
+  const view = row.views[side];
+  if (!view) return;
+  row.views[side] = undefined;
+  view.stop.abort();
+  void view.url.then(URL.revokeObjectURL, () => {});
 }
 
 /** Frees what the row's last run made: the output, its thumbnail and preview. */
 function release(row: Row) {
   if (row.output) URL.revokeObjectURL(row.output.url);
   if (row.thumb) URL.revokeObjectURL(row.thumb);
-  dropViews(row, "after");
+  dropView(row, "after");
   row.output = undefined;
   row.thumb = undefined;
 }
@@ -152,23 +155,19 @@ async function run(row: Row) {
   const to = target;
   const options = { mode: modes.length > 0 ? mode : undefined, quality, effort };
   release(row);
+  zipNote = zipError = "";
   row.error = undefined;
   row.status = "working";
   try {
-    const list = await formats();
+    const detected = await detectInWorker(row.file, signal);
     if (row.runId !== id) return;
-    const bytes = new Uint8Array(await row.file.arrayBuffer());
-    if (row.runId !== id) return;
-    const detected = await detectInWorker(bytes, signal);
-    if (row.runId !== id) return;
-    row.source = list.find((f) => f.id === detected) ?? byExtension(list, row.file.name);
+    row.source = formats.find((f) => f.id === detected) ?? byExtension(row.file.name);
     const source = row.source?.id;
     if (source && VIEWABLE.has(source)) setThumb(row, row.file);
-    const format = list.find((f) => f.id === to);
+    const format = formats.find((f) => f.id === to);
     if (!format) throw new Error(`unknown output format ${to}`);
-    // The bytes move to the worker; the file itself stays for the original.
     const encoded = await convertInWorker(
-      bytes,
+      row.file,
       to,
       encodeOptions(to, options.mode, source, options.quality, options.effort),
       signal,
@@ -193,7 +192,7 @@ async function run(row: Row) {
 function add(files: FileList | null | undefined) {
   const list = [...(files ?? [])];
   for (const file of list) {
-    rows.unshift({ id: nextId++, file, runId: 0, source: undefined, status: "working" });
+    rows.unshift({ id: nextId++, file, runId: 0, source: undefined, status: "working", views: {} });
     const row = rows[0]!;
     void run(row).then(() => {
       // A single file opens its preview as soon as it is ready.
@@ -213,43 +212,63 @@ function chooseOutput() {
 
 function clear() {
   previewed = null;
+  zipNote = zipError = "";
   for (const row of rows) {
     row.runId++;
     cancel(row);
     release(row);
-    dropViews(row);
+    dropView(row, "before");
   }
   rows = [];
 }
 
+/** One side of a row's preview. A failure is forgotten, so opening it again retries. */
+async function openView(row: Row, side: "before" | "after", blob: Blob, format?: Format) {
+  row.views[side] ??= viewable(blob, format);
+  const made = row.views[side];
+  try {
+    return await made.url;
+  } catch (error) {
+    if (row.views[side] === made) row.views[side] = undefined;
+    throw error;
+  }
+}
+
 /** Both sides of a row's preview, converted for viewing where needed. */
-function views(row: Row): Promise<Views> {
+async function views(row: Row): Promise<Views> {
   const output = row.output;
-  if (!output) return Promise.reject(new Error("the file is not ready"));
-  row.views ??= {};
-  row.views.before ??= viewable(row.file, row.source?.id);
-  row.views.after ??= viewable(output.blob, output.format.id);
-  return Promise.all([row.views.before, row.views.after]).then(([before, after]) => ({
-    before,
-    after,
-  }));
+  if (!output) throw new Error("the file is not ready");
+  const [before, after] = await Promise.all([
+    openView(row, "before", row.file, row.source?.id),
+    openView(row, "after", output.blob, output.format.id),
+  ]);
+  return { before, after };
 }
 
 async function downloadAll() {
+  if (zipping) return;
   const ready = done.flatMap((row) => (row.output ? [row.output] : []));
   const names = uniqueNames(ready.map((output) => output.name));
-  const files = await Promise.all(
-    ready.map(async (output, i) => ({
-      name: names[i]!,
-      data: new Uint8Array(await output.blob.arrayBuffer()),
-    })),
-  );
-  // Every part is backed by a plain ArrayBuffer: the file data above, and the headers zip() makes.
-  const parts = zip(files) as Uint8Array<ArrayBuffer>[];
-  const url = URL.createObjectURL(new Blob(parts, { type: "application/zip" }));
+  zipping = true;
+  zipError = "";
+  zipNote = "Preparing the ZIP…";
+  try {
+    const zip = await zipInWorker(ready.map(({ blob }, i) => ({ name: names[i]!, blob })));
+    save(zip, "rupamotion-images.zip");
+    zipNote = "The ZIP is ready.";
+  } catch (error) {
+    zipNote = "";
+    zipError = `Could not make the ZIP: ${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    zipping = false;
+  }
+}
+
+function save(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "rupamotion-images.zip";
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();
@@ -301,9 +320,8 @@ async function downloadAll() {
     </div>
   </div>
 
-  {#if loadError}
-    <p class="error" role="alert">Could not start the converter: {loadError}</p>
-  {/if}
+  <!-- Always here, also while empty: screen readers only announce changes to a region they know. -->
+  <p class="sr" role="status">{status}</p>
 
   {#if rows.length > 0}
     <section class="results" aria-label="Results">
@@ -313,9 +331,15 @@ async function downloadAll() {
         {/each}
       </ul>
       <div class="footer">
-        <p aria-live="polite">{summary}</p>
+        <p>{summary(rows)}</p>
         {#if done.length >= 2}
-          <button type="button" class="zip" onclick={downloadAll}>Download all (ZIP)</button>
+          <!-- Not `disabled`, which would drop the keyboard focus. -->
+          <button type="button" class="zip" aria-disabled={zipping} onclick={downloadAll}>
+            {zipping ? "Preparing ZIP…" : "Download all (ZIP)"}
+          </button>
+        {/if}
+        {#if zipError}
+          <p class="error">{zipError}</p>
         {/if}
       </div>
     </section>
@@ -403,8 +427,24 @@ async function downloadAll() {
     color: var(--ink);
   }
 
-  .error {
+  .footer .error {
+    flex-basis: 100%;
     color: #b42318;
+  }
+
+  .zip[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: progress;
+  }
+
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .results {

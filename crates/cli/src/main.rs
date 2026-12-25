@@ -2,6 +2,8 @@
 
 mod convert;
 mod output;
+mod plan;
+mod write;
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -9,11 +11,9 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rupamotion_image::{
-    Effort, Format, VERSION, can_decode, can_encode, can_optimize, detect_format,
-};
+use rupamotion_image::{Effort, Format, VERSION, can_decode, can_encode, can_optimize};
 
-use crate::convert::{Action, Job, format_of_path};
+use crate::convert::{Action, Job, format_of_file, format_of_path};
 use crate::output::{format_size, json_string};
 
 const HELP: &str = "\
@@ -44,9 +44,12 @@ Options for optimize and convert:
                          about what cwebp gives at that number. WebP without
                          it is lossless
       --force            Overwrite existing output files
+      --max-pixels <n>   Refuse images with more pixels than this
+                         (268435456 when not given)
 Optimize only:
       --in-place         Replace each input with its optimized version
-      --keep-metadata    Keep text, time and Exif chunks (color profiles are always kept)
+      --keep-metadata    Keep text, time and Exif data, and video or gain maps after a
+                         JPEG (color profile and orientation are always kept)
 Convert only:
   -t, --to <format>      Output format, such as png, jpeg, webp, qoi, bmp, pnm or tga
   -f, --from <format>    Input format, when it cannot be detected (TGA)
@@ -113,6 +116,13 @@ fn parse_quality(text: &str) -> Result<u8, lexopt::Error> {
         .ok_or_else(|| format!("quality must be a number from 0 to 100, not '{text}'").into())
 }
 
+fn parse_max_pixels(text: &str) -> Result<u64, lexopt::Error> {
+    text.parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("--max-pixels must be a whole number above 0, not '{text}'").into())
+}
+
 fn parse_effort(name: &str) -> Result<Effort, lexopt::Error> {
     Effort::from_name(name)
         .ok_or_else(|| format!("unknown effort '{name}'; use fast, default or max").into())
@@ -131,6 +141,7 @@ struct Flags {
     keep_metadata: bool,
     lossy: bool,
     quality: Option<u8>,
+    max_pixels: Option<u64>,
     force: bool,
 }
 
@@ -160,6 +171,9 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, lexopt::Er
                     Long("lossy") => flags.lossy = true,
                     Short('q') | Long("quality") => {
                         flags.quality = Some(parse_quality(&parser.value()?.string()?)?);
+                    }
+                    Long("max-pixels") => {
+                        flags.max_pixels = Some(parse_max_pixels(&parser.value()?.string()?)?);
                     }
                     Short('o') | Long("output") => flags.output = Some(parser.value()?.into()),
                     Short('d') | Long("out-dir") => flags.out_dir = Some(parser.value()?.into()),
@@ -248,6 +262,7 @@ fn job(
         effort: flags.effort.unwrap_or_default(),
         keep_metadata: flags.keep_metadata,
         quality,
+        max_pixels: flags.max_pixels,
         force: flags.force,
         json,
     }))
@@ -267,7 +282,7 @@ fn run(command: &Command, out: &mut impl Write) -> io::Result<ExitCode> {
 fn write_formats(out: &mut impl Write, json: bool) -> io::Result<()> {
     if json {
         out.write_all(b"[")?;
-        for (index, format) in Format::ALL.into_iter().enumerate() {
+        for (index, format) in Format::ALL.iter().copied().enumerate() {
             let separator = if index == 0 { "" } else { "," };
             let extensions: Vec<String> =
                 format.extensions().iter().map(|e| json_string(e)).collect();
@@ -291,7 +306,7 @@ fn write_formats(out: &mut impl Write, json: bool) -> io::Result<()> {
         "{:<6} {:<8} {:<5} {:<6} {:<9} {:<24} extensions",
         "id", "name", "read", "write", "optimize", "mime"
     )?;
-    for format in Format::ALL {
+    for &format in Format::ALL {
         writeln!(
             out,
             "{:<6} {:<8} {:<5} {:<6} {:<9} {:<24} {}",
@@ -313,11 +328,15 @@ struct FileInfo {
 }
 
 fn inspect(path: &Path) -> io::Result<FileInfo> {
+    // Opening a directory fails with a different, unclear message on each system.
+    if path.is_dir() {
+        return Err(io::Error::other("is a directory; name the image files in it instead"));
+    }
     let file = File::open(path)?;
     let bytes = file.metadata()?.len();
     let mut head = Vec::new();
     file.take(SNIFF_LEN).read_to_end(&mut head)?;
-    Ok(FileInfo { format: detect_format(&head).or_else(|| format_of_path(path)), bytes })
+    Ok(FileInfo { format: format_of_file(path, &head), bytes })
 }
 
 fn write_info(out: &mut impl Write, files: &[PathBuf], json: bool) -> io::Result<ExitCode> {
@@ -399,6 +418,7 @@ mod tests {
                 effort: Effort::Default,
                 keep_metadata: false,
                 quality: None,
+                max_pixels: None,
                 force: false,
                 json: false,
             })
@@ -462,5 +482,7 @@ mod tests {
         assert!(parse(args(&["optimize", "a.png", "--in-place", "--to", "png"])).is_err());
         assert!(parse(args(&["convert", "a.png", "--to", "png", "--in-place"])).is_err());
         assert!(parse(args(&["optimize", "a.png", "--in-place", "-e", "extreme"])).is_err());
+        assert!(parse(args(&["optimize", "a.png", "--in-place", "--max-pixels", "0"])).is_err());
+        assert!(parse(args(&["info", "a.png", "--max-pixels", "9"])).is_err());
     }
 }

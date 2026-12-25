@@ -6,12 +6,17 @@
 //!
 //! The API is unstable until 1.0.
 
+#[doc(hidden)]
 pub mod buffer;
 mod codec;
 mod convert;
 mod effort;
 mod error;
+#[doc(hidden)]
+pub mod exif;
 mod format;
+#[doc(hidden)]
+pub mod icc;
 mod image;
 mod limits;
 mod pixel;
@@ -24,4 +29,5 @@ pub use format::Format;
 pub use image::Image;
 pub use limits::Limits;
 pub use pixel::PixelFormat;
+#[doc(hidden)]
 pub use reader::Reader;

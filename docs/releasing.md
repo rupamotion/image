@@ -12,29 +12,81 @@ Every crate and npm package shares one version and is released together.
 
 2. Move the **Unreleased** entries in `CHANGELOG.md` under a `## 0.1.0 - YYYY-MM-DD` heading.
 3. Open a pull request, wait for CI, merge.
-4. Tag the merge commit and push the tag:
+4. Wait until CI has passed on `main` too, then tag the merge commit and push the tag:
 
    ```sh
    git tag v0.1.0
    git push origin v0.1.0
    ```
 
-5. The [release workflow](../.github/workflows/release.yml) then:
-   - checks the tag matches every version,
-   - builds the CLI for 8 platforms,
-   - publishes the platform packages and `@rupamotion/image` to npm, with provenance,
-   - publishes the crates to crates.io,
-   - creates a GitHub release with archives and `SHA256SUMS`.
+5. Approve the npm job, then the crates.io job, when the [release workflow](../.github/workflows/release.yml) asks.
 
-Publishing runs in the `release` GitHub environment. Add required reviewers to it so a tag alone cannot publish.
+The workflow runs in this order:
+
+| Job     | What it does                                                                                          | May publish    |
+| ------- | ----------------------------------------------------------------------------------------------------- | -------------- |
+| Check   | The tag matches every version, its commit is on `main`, and CI passed for it                          | No             |
+| Build   | Builds the CLI for 8 platforms and runs each one                                                      | No             |
+| Pack    | Tests the npm package, packs the npm packages and the archives, builds every crate as it is published | No             |
+| npm     | Publishes the packed platform packages, then `@rupamotion/image`, with provenance                     | npm            |
+| Crates  | Publishes the crates                                                                                  | crates.io      |
+| Release | Creates the GitHub release with the archives and `SHA256SUMS`                                         | GitHub release |
+
+The jobs that may publish run no code from this project or its dependencies: they upload what the pack job made, and `cargo publish` runs with `--no-verify` because the pack job has already built every crate.
+
+**If a job fails**, use _Re-run failed jobs_. Packages, crates and a release that are already there are skipped. If the code has to change, release a new version: neither npm nor crates.io accepts a version twice.
+
+**Prereleases**, such as `v0.2.0-beta.1`, go to npm under the `next` tag, so `npm install @rupamotion/image` keeps giving the latest stable version, and are marked as a prerelease on GitHub.
 
 ## One-time setup
 
+### GitHub
+
+All of this is under _Settings_ of the repository, and only an administrator can do it.
+
+1. **Private vulnerability reporting.** _Code security_ → turn on _Private vulnerability reporting_. [SECURITY.md](../SECURITY.md) sends people there; until it is on, its link does not work.
+2. **The `release` environment.** _Environments → New environment_, named `release`:
+   - _Required reviewers_: yourself, so that a pushed tag alone cannot publish.
+   - _Deployment branches and tags_: **Selected branches and tags**, add the tag pattern `v*`.
+3. **The `production` environment**, for the web app, also with a required reviewer: see [Deploying the web app](deploying.md#one-time-setup).
+4. **Tag protection.** _Rules → Rulesets → New tag ruleset_, targeting `v*`: turn on _Restrict creations_, _Restrict updates_ and _Restrict deletions_, with the _Repository admin_ role in the _Bypass list_. Then only an administrator can start a release, and a released tag cannot move by accident.
+
+GitHub creates an environment that does not exist when a job first names it, without any protection. Set up both before pushing the first tag.
+
+### npm and crates.io
+
 Publishing uses **trusted publishing** (OIDC): no npm or crates.io tokens are stored in GitHub.
 
-Trusted publishing can only be configured for a package that already exists. The first release of each package is therefore published once by hand, with your own login. After that, configure it as follows:
+Trusted publishing can only be configured for a package that already exists. The first release of each package is therefore published once by hand, as described [below](#first-release). After that, configure it as follows:
 
 - **npm**: for `@rupamotion/image` and each `@rupamotion/image-<platform>` package, open _Settings → Trusted publishing_ on npmjs.com and add the GitHub repository `rupamotion/image`, workflow `release.yml`, environment `release`.
-- **crates.io**: for each published crate, open _Settings → Trusted Publishing_ and add the same repository, workflow and environment.
+- **crates.io**: for each of the eight published crates (`rupamotion-image`, and `rupamotion-image-` followed by `core`, `basic`, `png`, `jpeg`, `webp`, `metrics` and `cli`), open _Settings → Trusted Publishing_ and add the same repository, workflow and environment.
 
 Platform packages are listed in `TARGETS` in `xtask/src/main.rs`.
+
+## First release
+
+Follow the steps above up to pushing the tag. The workflow builds, tests and packs everything, then its npm job fails, since trusted publishing does not exist yet, and the jobs after it are skipped. Publish by hand what it packed, then let it finish. You need `gh`, and a clean checkout of the tag for the crates.
+
+1. **npm.** Download the packed packages and publish them, the platform packages first, since the main package depends on them. `<run-id>` is the number of the release run (`gh run list --workflow release.yml`). The files were packed on Linux, so this also works from Windows (in Git Bash).
+
+   ```sh
+   npm login
+   gh run download <run-id> --name npm-packages --dir packed
+   for file in packed/platforms/*.tgz packed/main/*.tgz; do
+     npm publish "./$file" --access public
+   done
+   ```
+
+   For a prerelease, add `--tag next`.
+
+2. **Crates.** crates.io limits how many new crates an account may publish in a short time, so a first release of eight can stop partway with a "too many requests" error. Wait until the time it names, then run it again with `--exclude <crate>` for each crate that is already there.
+
+   ```sh
+   cargo login
+   cargo publish --workspace --locked
+   ```
+
+3. Set up trusted publishing as above, so that later releases only need a tag. Then log out: `npm logout` and `cargo logout`.
+
+4. **Finish the run**: `gh run rerun <run-id> --failed`. The npm and crates.io jobs find everything published, and the GitHub release is created.

@@ -22,10 +22,10 @@ faq:
 
 ## Why leave PNG for QOI
 
-PNG compresses well, but reading it takes real work: inflating the compressed data and undoing a filter on every row. That work adds up when a game loads hundreds of sprites at start, or a tool reads the same frames again and again. [QOI](/convert-to-qoi/) skips most of it, so it decodes much faster and the code to read it is short, which also spares your project a PNG library.
+PNG compresses well, but reading it takes real work: inflating the compressed data and undoing a filter on every row. That work adds up when a game loads hundreds of sprites at start, or a tool reads the same frames again and again. [QOI](/image/convert-to-qoi/) skips most of it, so it decodes much faster and the code to read it is short, which also spares your project a PNG library.
 
 ## What you give up
 
-Size, mostly. The QOI file is usually larger than your PNG, and the gap is widest when the PNG was optimized. PNG can store an image as gray, or as a palette with 1, 2, 4 or 8 bits per pixel. QOI cannot: every pixel becomes full RGB, or RGBA when some pixel is transparent. So icons, pixel art and [lossy PNG](/lossy-png/) files grow the most.
+Size, mostly. The QOI file is usually larger than your PNG, and the gap is widest when the PNG was optimized. PNG can store an image as gray, or as a palette with 1, 2, 4 or 8 bits per pixel. QOI cannot: every pixel becomes full RGB, or RGBA when some pixel is transparent. So icons, pixel art and [lossy PNG](/image/lossy-png/) files grow the most.
 
-A 16-bit PNG is reduced to 8 bits per channel, the most QOI stores. Extras such as a color profile, gamma or text are not carried over, and most browsers cannot show the result. Keep the PNG as your master copy, and use [QOI to PNG](/qoi-to-png/) if you ever need one back.
+A 16-bit PNG is reduced to 8 bits per channel, the most QOI stores. Extras such as a color profile, gamma or text are not carried over, and most browsers cannot show the result. Keep the PNG as your master copy, and use [QOI to PNG](/image/qoi-to-png/) if you ever need one back.

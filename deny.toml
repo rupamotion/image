@@ -28,15 +28,62 @@ allow = [
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
-# The privacy promise: no code path may reach the network.
-deny = [
-  { crate = "reqwest", reason = "no network access: images never leave the device" },
-  { crate = "hyper", reason = "no network access: images never leave the device" },
-  { crate = "ureq", reason = "no network access: images never leave the device" },
-  { crate = "curl", reason = "no network access: images never leave the device" },
-  { crate = "isahc", reason = "no network access: images never leave the device" },
-  { crate = "attohttpc", reason = "no network access: images never leave the device" },
-  { crate = "surf", reason = "no network access: images never leave the device" },
+# The privacy promise: no code path may reach the network. A list of forbidden
+# HTTP crates would always miss some, so every crate has to be named here
+# instead. Before adding one, check that neither it nor what it pulls in opens
+# connections or runs a downloader in its build script.
+allow = [
+  # This workspace.
+  "rupamotion-image",
+  "rupamotion-image-basic",
+  "rupamotion-image-cli",
+  "rupamotion-image-core",
+  "rupamotion-image-gif",
+  "rupamotion-image-jpeg",
+  "rupamotion-image-metrics",
+  "rupamotion-image-png",
+  "rupamotion-image-quant",
+  "rupamotion-image-wasm",
+  "rupamotion-image-webp",
+  "xtask",
+  # Dependencies.
+  "adler2",
+  "bitflags",
+  "bumpalo",
+  "byteorder-lite",
+  "cfg-if",
+  "crc32fast",
+  "equivalent",
+  "fdeflate",
+  "flate2",
+  "foldhash",
+  "hashbrown",
+  "image-webp",
+  "indexmap",
+  "itoa",
+  "lexopt",
+  "memchr",
+  "miniz_oxide",
+  "png",
+  "proc-macro2",
+  "quick-error",
+  "quote",
+  "rustversion",
+  "serde",
+  "serde_core",
+  "serde_derive",
+  "serde_json",
+  "simd-adler32",
+  "syn",
+  "unicode-ident",
+  "wasm-bindgen",
+  "wasm-bindgen-macro",
+  "wasm-bindgen-macro-support",
+  "wasm-bindgen-shared",
+  "zlib-rs",
+  "zmij",
+  "zune-core",
+  "zune-jpeg",
 ]
 
 [sources]

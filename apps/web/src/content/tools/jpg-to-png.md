@@ -11,7 +11,9 @@ faq:
   - q: Why convert JPG to PNG at all?
     a: PNG lets you edit and save again and again without the image getting worse each time. Some tools and upload forms only accept PNG, and PNG can hold transparency if you want to cut out a background later.
   - q: Is my photo uploaded anywhere?
-    a: No. The conversion runs on your device, and the page cannot send your images to any other address.
+    a: No. The conversion runs on your device, and your browser blocks the page and the converter from sending your images to any other site.
+  - q: Is camera data kept?
+    a: No. Exif data, which can include where a photo was taken, is not carried over, and neither is the video of a Motion Photo. The color profile is kept, and a photo shot on its side is turned upright.
 ---
 
 ## How it works
@@ -24,7 +26,7 @@ faq:
 
 JPEG and PNG solve different problems. JPEG is made for photos: it saves space by discarding fine detail that the eye barely notices, which is why a camera photo can be a few megabytes instead of tens. PNG is lossless: it keeps every pixel exactly as it is.
 
-So when you turn a JPG into a PNG, the PNG is usually much larger, often several times the size. That is not a fault of the converter. The pixels are exact, and storing exact photo pixels simply takes more space. The PNG is still compressed as small as PNG allows, with the same optimizer as the [PNG Compressor](/compress-png/), but no lossless format can match JPEG on photos.
+So when you turn a JPG into a PNG, the PNG is usually much larger, often several times the size. That is not a fault of the converter. The pixels are exact, and storing exact photo pixels simply takes more space. The PNG is still compressed as small as PNG allows, with the same optimizer as the [PNG Compressor](/image/compress-png/), but no lossless format can match JPEG on photos.
 
 The conversion also cannot restore detail. Any blur or blocky artifacts in your JPG are kept exactly as they are.
 
@@ -34,4 +36,4 @@ Each time you edit a JPEG and save it again, it is compressed again and loses a 
 
 PNG is also the format some tools, editors and upload forms require. And unlike JPEG, PNG supports transparency, so it is the right starting point if you plan to remove a background or place the photo over something else.
 
-If you only want a smaller photo to share, keep it as JPEG and use the [JPEG Compressor](/compress-jpeg/) instead.
+If you only want a smaller photo to share, keep it as JPEG and use the [JPEG Compressor](/image/compress-jpeg/) instead.

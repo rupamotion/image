@@ -9,6 +9,8 @@
     reason = "bit counts and run lengths stay small; coefficients are within ±2047"
 )]
 
+use rupamotion_image_core::Result;
+
 use crate::entropy::{BitWriter, category};
 use crate::huffman::{Table, optimal};
 
@@ -280,7 +282,7 @@ pub(crate) fn code_scan(
     scan: &Scan,
     components: &[Component<'_>],
     order: &[(usize, usize)],
-) -> CodedScan {
+) -> Result<CodedScan> {
     // Tables by slot: 0 luminance DC, 1 luminance AC, 2 and 3 chrominance.
     let mut freqs = [[0_u32; 256]; 4];
     events(scan, components, order, &mut |event| {
@@ -315,5 +317,5 @@ pub(crate) fn code_scan(
         }
         Event::Bits(value, count) => writer.put(value, count),
     });
-    CodedScan { tables, data: writer.finish() }
+    Ok(CodedScan { tables, data: writer.finish()? })
 }

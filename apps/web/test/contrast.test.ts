@@ -34,6 +34,11 @@ const pairs: [text: string, background: string][] = [
   ["gain", "soft"],
   ["ink", "brand"],
   ["surface", "ink"],
+  ["code-text", "code-bg"],
+  ["code-comment", "code-bg"],
+  ["code-string", "code-bg"],
+  ["code-keyword", "code-bg"],
+  ["code-name", "code-bg"],
 ];
 
 for (const [text, background] of pairs) {

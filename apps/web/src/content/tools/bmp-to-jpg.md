@@ -24,11 +24,11 @@ faq:
 
 BMP keeps every pixel uncompressed, so a single photo can take many megabytes. That suits old Windows programs, but not an email, a chat message or a website. JPEG was designed for photos: it keeps what the eye notices, discards fine detail it hardly sees, and often makes a photo many times smaller than its BMP.
 
-Choose BMP to JPG for photos, scans of photos and other images with soft detail, when a small file matters more than exact pixels. For screenshots, text, diagrams and pixel art, JPEG adds blocky artifacts around sharp edges. Those are better as [BMP to PNG](/bmp-to-png/), which keeps every pixel and still makes the file much smaller.
+Choose BMP to JPG for photos, scans of photos and other images with soft detail, when a small file matters more than exact pixels. For screenshots, text, diagrams and pixel art, JPEG adds blocky artifacts around sharp edges. Those are better as [BMP to PNG](/image/bmp-to-png/), which keeps every pixel and still makes the file much smaller.
 
 ## What you get
 
-The bitmap goes through the same in-house encoder as the [JPEG Compressor](/compress-jpeg/), at the quality you choose.
+The bitmap goes through the same in-house encoder as the [JPEG Compressor](/image/compress-jpeg/), at the quality you choose.
 
 Most BMP files are plain 24-bit color, which is exactly what JPEG expects. A 32-bit BMP may carry an alpha channel, and its transparent pixels are blended over white. Many programs write a 32-bit BMP whose alpha is zero everywhere without meaning it, so such an alpha channel is treated as fully opaque and your picture does not turn white. Palette BMPs with 1, 4 or 8 bits per pixel are often icons or diagrams, which usually stay sharper as PNG. A bitmap with only gray pixels becomes a gray JPEG with a single channel.
 

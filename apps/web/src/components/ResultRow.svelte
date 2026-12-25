@@ -13,6 +13,9 @@ export type Result = {
   blob: Blob;
 };
 
+/** A browser-viewable version of an image, being made or ready. */
+export type View = { url: Promise<string>; stop: AbortController };
+
 /** One dropped file and its latest run. */
 export type Row = {
   id: number;
@@ -26,7 +29,7 @@ export type Row = {
   /** Object URL for the 40 px thumbnail, of the output or the source. */
   thumb?: string;
   /** Browser-viewable versions for the preview, made when first needed. */
-  views?: { before?: Promise<string>; after?: Promise<string> };
+  views: { before?: View; after?: View };
 };
 </script>
 

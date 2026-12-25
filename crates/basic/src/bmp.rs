@@ -349,7 +349,9 @@ fn decode_row(
 }
 
 /// Decodes RLE4 or RLE8 into bottom-up rows. Pixels the stream skips keep
-/// palette color 0. A missing end-of-bitmap marker ends decoding quietly.
+/// palette color 0. A missing end-of-bitmap marker ends decoding quietly. So a
+/// valid stream can be far shorter than its image, and only `Limits` bound the
+/// memory a small file asks for.
 fn decode_rle(reader: &mut Reader<'_>, image: &mut Image, info: &Info, palette: &[[u8; 3]]) {
     let width = usize::try_from(info.width).unwrap_or(0);
     let height = usize::try_from(info.height).unwrap_or(0);

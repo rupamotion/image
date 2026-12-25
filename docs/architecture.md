@@ -7,7 +7,7 @@
                  │                                                                    │
  encoded bytes ─▶│  core ── Format::detect ── Limits ── Image ── Decoder / Encoder    │
                  │    ▲                                                               │
-                 │    │   png   jpeg   webp   gif   basic   quant   metrics           │
+                 │    │   png   jpeg   webp   basic   metrics                         │
                  │    │     └──────┴──────┴─────┴─────┘  (one crate per codec)        │
                  │    │                 │                                             │
                  │  image  (facade: public API, one Cargo feature per codec)          │
@@ -32,12 +32,12 @@
 | `crates/png`     | `rupamotion-image-png`     | PNG encoder and lossless optimizer, with its own DEFLATE encoder. Decodes through the `png` crate. |
 | `crates/jpeg`    | `rupamotion-image-jpeg`    | JPEG encoder, baseline and progressive. Decodes through the `zune-jpeg` crate.                     |
 | `crates/webp`    | `rupamotion-image-webp`    | WebP encoders, lossless (VP8L) and lossy (VP8, alpha in VP8L). Decodes through `image-webp`.       |
-| `crates/gif`     | `rupamotion-image-gif`     | GIF codec, to come. Encoder and decoder written in-house.                                          |
 | `crates/basic`   | `rupamotion-image-basic`   | BMP, QOI, TGA, Netpbm, ICO: small formats, written entirely in-house.                              |
-| `crates/quant`   | `rupamotion-image-quant`   | Palette quantization and dithering (PNG8, GIF).                                                    |
-| `crates/metrics` | `rupamotion-image-metrics` | SSIM (as ffmpeg computes it) and PSNR, used to tune JPEG; perceptual metrics to come.              |
+| `crates/metrics` | `rupamotion-image-metrics` | SSIM and PSNR, used to tune JPEG; perceptual metrics to come.                                      |
 | `crates/cli`     | `rupamotion-image-cli`     | The `rupa-image` binary.                                                                           |
 | `crates/wasm`    | not published              | wasm-bindgen layer, built once per codec group into the modules of `@rupamotion/image`.            |
+
+`crates/gif` and `crates/quant` are empty placeholders and are not published.
 
 ## Processing pipeline
 
@@ -69,15 +69,15 @@ The DEFLATE encoder (`crates/png/src/deflate.rs`) finds matches with hash chains
 1. **Prepare**: transparent pixels are blended over white (JPEG has no alpha), deeper samples rounded to 8 bits. Images whose pixels are all gray get one component; others become YCbCr (JFIF, BT.601 full range) with Cb and Cr averaged over 2×2 pixels (4:2:0, centered as JFIF places chroma). Planes are padded to whole MCUs by repeating the last row and column.
 2. **Transform and quantize**: a separable 8×8 DCT in `f32`, scaled as T.81 defines it, then quantization with tables of our own (`crates/jpeg/src/quant.rs`). The Annex K example tables of T.81 quantize high frequencies very coarsely; ours follow `base · (1 + a · rᵖ)` with `r` the distance from DC, much flatter, with the parameters tuned on half the Kodak photographs for the smallest files at equal SSIM and PSNR and checked on the other half and with VMAF and XPSNR (`crates/jpeg/src/tuning.rs`, an ignored test). Quality numbers are mapped onto the IJG scaling of these tables so that each gives about the mean SSIM mozjpeg gives at the same number. Coefficients are then chosen by trellis quantization (`crates/jpeg/src/trellis.rs`): rounding each on its own minimizes error alone, while lowering a value or dropping a lone small coefficient can save more bits than it costs, so a shortest path over the block's run-length symbols minimizes `distortion + λ · bits` (distortion in squared quantization steps, bits from the image's own symbol statistics, two passes). `fast` effort rounds instead.
 3. **Code**: Huffman tables are built for each image from its symbol counts with package-merge (at most 16 bits, never an all-ones code: a pseudo-symbol of the lowest weight takes it). Statistics follow the same scan order as the coding, since DC values are coded as differences. At default effort and above, three progressive scan scripts are coded as well, each scan with tables of its own, and the smallest of the four files is kept: the IJG default with successive approximation, spectral selection alone, and a script searched for the image (`Frame::searched_script` in `crates/jpeg/src/frame.rs`). A scan's size depends only on its own coefficients, so the search prices each choice by the bits its scans would take with tables made for them (`scan_bits` in `crates/jpeg/src/progressive.rs`): DC interleaved or per component, whole or with a refinement bit; for each component, its AC band whole or split at one of a few points, and sent at point transform 0, 1 or 2 followed by refinement scans. Progressive scripts decode to exactly the baseline file's pixels, and our own reader gets back the coefficients written (tested).
-4. **Metadata**: recompressing a JPEG keeps its ICC profile (reassembled from `APP2` chunks) and turns the pixels upright by the Exif orientation; Exif (with the orientation reset), XMP and comments are kept only with `keep_metadata`. If the new file is not smaller, the input is returned.
+4. **Metadata**: recompressing a JPEG keeps its ICC profile (reassembled from `APP2` chunks) and turns the pixels upright by the Exif orientation; Exif (with the orientation reset), XMP and comments are kept only with `keep_metadata`. If the new file is not smaller, the coded image data is copied as it is, without the metadata.
 
 ## Lossless JPEG optimization
 
 Without a quality, `optimize` makes a JPEG smaller without changing a pixel, as jpegtran does:
 
-1. **Read coefficients** with our own parser (`crates/jpeg/src/coefficients.rs`): baseline, extended and progressive Huffman-coded frames of 8-bit samples, any sampling of 1 to 4 components, restart intervals, successive approximation. Arithmetic coding, 12-bit and lossless frames are not rewritten (the input is returned). Limits are checked before the blocks are allocated, and values and table references are validated.
+1. **Read coefficients** with our own parser (`crates/jpeg/src/coefficients.rs`): baseline, extended and progressive Huffman-coded frames of 8-bit samples, any sampling of 1 to 4 components, restart intervals, successive approximation. Arithmetic coding, 12-bit and lossless frames are not rewritten; only their metadata is removed. The number of scans, and the work they may cause, is capped, so a small crafted file cannot keep the reader busy. Limits are checked before the blocks are allocated, and values and table references are validated.
 2. **Write again** through the same `Frame` writer as the encoder, keeping component ids, sampling and quantization tables: the smallest of a sequential file and the three progressive scripts, all with Huffman tables made for the coefficients. Restart markers are not written again: they only let a decoder resume after damaged data, and cost bytes.
-3. **Metadata**: JFIF, the ICC profile and the Adobe marker (which says whether the components are YCbCr, RGB or YCCK) are kept, since they decide how the pixels look. Exif, XMP, comments and other application data are kept only with `keep_metadata`; without it, an orientation other than upright is kept alone in a minimal Exif, because the stored pixels are not turned.
+3. **Metadata**: JFIF, the ICC profile and the Adobe marker (which says whether the components are YCbCr, RGB or YCCK) are kept, since they decide how the pixels look. Exif, XMP, comments and other application data are kept only with `keep_metadata`; without it, an orientation other than upright is kept alone in a minimal Exif, because the stored pixels are not turned. Data after the end of the image (Motion Photo video, HDR gain maps) is kept only with `keep_metadata`.
 4. **Self-check**: the original and the result are decoded by `zune-jpeg` and compared; the input is returned if they differ or if the result is not smaller. Lossy mode returns the smaller of this and the file encoded again at the quality.
 
 Decoding goes through `zune-jpeg`, which is actively fuzzed; `jpeg-decoder` would give a WebAssembly module half the size, but panics on some malformed files (a baseline frame of two components), and a panic aborts the process. JFIF places subsampled chroma between the samples it covers; ffmpeg places it as MPEG video does, half a chroma sample to the left, so ffmpeg's and libjpeg's decodes of the same 4:2:0 file differ slightly (the fixtures and interop tests allow for that).

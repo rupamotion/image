@@ -20,12 +20,20 @@ use rupamotion_image_core::{Error, LimitKind, Limits, Result};
 use crate::dct::ZIGZAG;
 use crate::frame::{Frame, FrameComponent};
 
-/// A file's coefficients, with the segments before its first scan.
-pub(crate) struct Coefficients {
-    pub(crate) frame: Frame,
-    /// Application segments and comments, as (marker, payload), in order.
-    pub(crate) segments: Vec<(u8, Vec<u8>)>,
-}
+/// Most scans read from one file, the decoder's own limit. Real files have a
+/// few dozen at most.
+const MAX_SCANS: usize = 100;
+
+/// Blocks that scans may visit, as a multiple of the frame's own blocks and
+/// for each byte of the file. An end-of-band run covers 32 767 blocks in a few
+/// bits, so without a bound a tiny file could keep the reader busy for long.
+/// The usual progressive scripts visit each block about six times.
+const PASSES_PER_BLOCK: usize = 32;
+const VISITS_PER_BYTE: usize = 8;
+
+/// Bits a scan may read past its data. Some encoders lose the last byte;
+/// more is missing data, which decodes to nothing useful.
+const MAX_OVERRUN: u32 = 32;
 
 fn malformed(reason: &'static str) -> Error {
     Error::Malformed { reason }
@@ -78,11 +86,15 @@ struct Bits<'a> {
     count: u32,
     /// The marker that ended the data, once reached.
     marker: Option<u8>,
+    /// How many of the `count` bits, the last ones, are fed zeros, and how
+    /// many such bits have been read.
+    fed: u32,
+    overrun: u32,
 }
 
 impl<'a> Bits<'a> {
     const fn new(data: &'a [u8], at: usize) -> Self {
-        Self { data, at, buffer: 0, count: 0, marker: None }
+        Self { data, at, buffer: 0, count: 0, marker: None, fed: 0, overrun: 0 }
     }
 
     fn fill(&mut self) {
@@ -112,6 +124,9 @@ impl<'a> Bits<'a> {
             }
             self.buffer |= u32::from(byte) << (24 - self.count);
             self.count += 8;
+            if self.marker.is_some() {
+                self.fed += 8;
+            }
         }
     }
 
@@ -125,6 +140,10 @@ impl<'a> Bits<'a> {
         let value = self.buffer >> (32 - u32::from(n));
         self.buffer <<= u32::from(n);
         self.count -= u32::from(n);
+        if self.fed > self.count {
+            self.overrun = self.overrun.saturating_add(self.fed - self.count);
+            self.fed = self.count;
+        }
         value
     }
 
@@ -159,6 +178,7 @@ impl<'a> Bits<'a> {
     fn restart(&mut self) -> bool {
         self.buffer = 0;
         self.count = 0;
+        self.fed = 0;
         if self.marker.is_none() {
             // Skip to the marker (only padding bits remain before it).
             while let Some(&b) = self.data.get(self.at) {
@@ -228,16 +248,16 @@ struct ScanHeader {
 /// [`Error::UnsupportedFeature`] for arithmetic coding, 12-bit samples,
 /// lossless or hierarchical JPEG, or a height given only at the end (DNL);
 /// [`Error::Malformed`] or [`Error::Truncated`] for damaged files; limits.
-pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Coefficients> {
+pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Frame> {
     if bytes.get(..2) != Some(&[0xFF, 0xD8]) {
         return Err(malformed("not a JPEG file"));
     }
-    let mut segments = Vec::new();
     let mut quantization: [Option<[u16; 64]>; 4] = [None; 4];
     let mut huffman: [[Option<Decoding>; 4]; 2] = Default::default();
     let mut restart_interval = 0_usize;
     let mut frame: Option<(u16, u16, bool, Vec<Declared>)> = None;
     let mut at = 2;
+    let (mut scans, mut visits) = (0_usize, 0_usize);
     loop {
         // Fill bytes may precede a marker.
         while bytes.get(at) == Some(&0xFF) && bytes.get(at + 1) == Some(&0xFF) {
@@ -259,7 +279,6 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Coefficients> {
         let payload = bytes.get(at + 2..at + length.max(2)).ok_or(Error::Truncated)?;
         at += length.max(2);
         match marker {
-            0xE0..=0xEF | 0xFE if frame.is_none() => segments.push((marker, payload.to_vec())),
             0xDB => read_quantization(payload, &mut quantization)?,
             0xC4 => read_huffman(payload, &mut huffman)?,
             0xDD => {
@@ -293,23 +312,35 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Coefficients> {
                             quantization.get(usize::from(component.table)).copied().flatten();
                     }
                 }
+                scans += 1;
+                visits = visits.saturating_add(scan_blocks(&scan, components));
+                let blocks: usize = components.iter().map(|c| c.blocks.len()).sum();
+                let most = blocks
+                    .saturating_mul(PASSES_PER_BLOCK)
+                    .saturating_add(bytes.len().saturating_mul(VISITS_PER_BYTE));
+                if scans > MAX_SCANS || visits > most {
+                    return Err(malformed("JPEG has too many scans"));
+                }
                 at = decode_scan(bytes, at, &scan, components, &huffman, restart_interval)?;
             }
             _ => {} // other segments are skipped
         }
     }
     let (width, height, _, declared) = frame.ok_or(malformed("JPEG without a frame"))?;
-    finish(width, height, declared, segments)
+    finish(width, height, declared)
+}
+
+/// How many blocks a scan visits.
+fn scan_blocks(scan: &ScanHeader, components: &[Declared]) -> usize {
+    match scan.components.as_slice() {
+        [(index, _, _)] => components[*index].data_across * components[*index].data_down,
+        several => several.iter().map(|&(index, _, _)| components[index].blocks.len()).sum(),
+    }
 }
 
 /// The frame for writing: quantization tables renumbered by content, so
 /// that tables redefined between scans keep their own entries.
-fn finish(
-    width: u16,
-    height: u16,
-    declared: Vec<Declared>,
-    segments: Vec<(u8, Vec<u8>)>,
-) -> Result<Coefficients> {
+fn finish(width: u16, height: u16, declared: Vec<Declared>) -> Result<Frame> {
     let mut tables: Vec<[u16; 64]> = Vec::new();
     let mut components = Vec::new();
     for (index, component) in declared.into_iter().enumerate() {
@@ -334,7 +365,7 @@ fn finish(
         });
     }
     let quantization = (0_u8..).zip(tables).collect();
-    Ok(Coefficients { frame: Frame { width, height, components, quantization }, segments })
+    Ok(Frame { width, height, components, quantization })
 }
 
 fn read_quantization(payload: &[u8], tables: &mut [Option<[u16; 64]>; 4]) -> Result<()> {
@@ -551,6 +582,11 @@ fn decode_scan(
         (first.blocks_across / first.sampling.0, first.blocks_down / first.sampling.1)
     };
     let mut bits = Bits::new(bytes, at);
+    // Every scan codes something, even for an image without detail.
+    bits.fill();
+    if bits.fed == bits.count {
+        return Err(malformed("JPEG scan without data"));
+    }
     let mut predictions = vec![0_i32; scan.components.len()];
     let mut end_of_bands = 0_u32;
     let mut decode = |bits: &mut Bits<'_>,
@@ -559,6 +595,9 @@ fn decode_scan(
                       slot: usize,
                       block_index: usize|
      -> Result<()> {
+        if bits.overrun > MAX_OVERRUN {
+            return Err(Error::Truncated);
+        }
         let (index, dc_table, ac_table) = tables[slot];
         let block = components[index]
             .blocks
@@ -731,11 +770,13 @@ fn decode_ac_refine(
         }
     }
     if *end_of_bands > 0 {
-        while k <= end {
-            if block[k] != 0 {
-                refine(bits, &mut block[k]);
+        // Runs mostly cover blocks that are still empty, which this check
+        // passes over much faster than the loop.
+        let band = &mut block[k..=end];
+        if band.iter().fold(0, |bits, c| bits | c) != 0 {
+            for coefficient in band.iter_mut().filter(|c| **c != 0) {
+                refine(bits, coefficient);
             }
-            k += 1;
         }
         *end_of_bands -= 1;
     }

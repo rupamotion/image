@@ -1,5 +1,6 @@
 ---
 import type { ToolEntry } from "../data/tools";
+import { href } from "../lib/base";
 import Icon from "./Icon.astro";
 
 /** Link cards for tool pages: the family icon, the name and the blurb. */
@@ -13,7 +14,7 @@ const { tools } = Astro.props;
 <ul class="grid">
   {tools.map((t) => (
     <li>
-      <a href={t.path}>
+      <a href={href(t.path)}>
         <Icon family={t.family} />
         <span class="text">
           <span class="name">{t.name}</span>

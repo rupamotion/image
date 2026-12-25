@@ -9,5 +9,11 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
 # Built files have content hashes in their names: cache them for a year.
-/_astro/*
+# A worker does not get the page's policy, only the one its own script comes
+# with, so the converter that holds the images is locked down here: it may load
+# scripts and WebAssembly from this site and nothing else. Cloudflare joins this
+# with the policy above by a comma, which browsers read as two policies that
+# both apply.
+/image/_astro/*
   Cache-Control: public, max-age=31536000, immutable
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'

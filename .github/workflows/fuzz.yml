@@ -6,48 +6,77 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: Seconds per target
+        description: Seconds per target (at most 18000)
         default: "600"
 
 permissions:
   contents: read
 
 jobs:
+  # The targets come from fuzz/Cargo.toml, so a new one is fuzzed without a
+  # change here.
+  targets:
+    name: List targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read fuzz/Cargo.toml
+        id: list
+        run: |
+          targets="$(sed -n '/^\[\[bin\]\]/,/^$/s/^name = "\(.*\)"$/\1/p' fuzz/Cargo.toml | jq -Rnc '[inputs]')"
+          [ "$targets" != "[]" ] || { echo "::error::no fuzz targets found"; exit 1; }
+          echo "targets=$targets" | tee -a "$GITHUB_OUTPUT"
+
   fuzz:
     name: Fuzz ${{ matrix.target }}
+    needs: targets
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        target:
-          [
-            detect_format,
-            limits,
-            decode_bmp,
-            decode_qoi,
-            decode_pnm,
-            decode_tga,
-            decode_png,
-            optimize_png,
-            decode_jpeg,
-            optimize_jpeg,
-            decode_webp,
-            optimize_webp,
-            deflate,
-          ]
+        target: ${{ fromJSON(needs.targets.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup toolchain install nightly --profile minimal
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tool: cargo-fuzz
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-fuzz@0.13.2
+      # Each run starts from what the runs before it found. A cache cannot be
+      # changed, so every run saves a new one and restores the latest.
+      - name: Restore the corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
       - name: Seed the corpus with the test fixtures
-        run: mkdir -p fuzz/corpus/${{ matrix.target }} && cp tests/fixtures/*.{bmp,qoi,pbm,pgm,ppm,pam,tga,png,jpg,webp} fuzz/corpus/${{ matrix.target }}/
+        run: mkdir -p "fuzz/corpus/$TARGET" && cp tests/fixtures/*.{bmp,qoi,pbm,pgm,ppm,pam,tga,png,jpg,webp} "fuzz/corpus/$TARGET/"
+      # The prebuilt cargo-fuzz is a musl program and would build for musl,
+      # which the address sanitizer does not support. An input that takes over
+      # 10 seconds counts as a hang.
       - name: Fuzz
-        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds || '600' }}
+        run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$TARGET" -- -max_total_time="$SECONDS_PER_TARGET" -timeout=10
+        env:
+          SECONDS_PER_TARGET: ${{ inputs.seconds || '600' }}
+      - name: Save the corpus
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload crashing inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/

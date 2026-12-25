@@ -7,10 +7,13 @@
 //! Colors are compared with alpha premultiplied and channels weighted by how
 //! much the eye notices them.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use rupamotion_image_core::{Image, Limits, PixelFormat, Result, buffer};
+
+use crate::memory::try_filled;
 
 /// Channel weights for color distance (red, green, blue, alpha).
 const WEIGHTS: [f32; 4] = [0.5, 1.0, 0.45, 1.0];
@@ -103,10 +106,13 @@ struct Entry {
 }
 
 /// Every opaque or translucent color, pooled at 5 bits per channel.
-fn histogram(pixels: &[[u8; 4]], importance: &[f32]) -> Vec<Entry> {
+/// Smooth areas show every step between palette colors; busy ones hide them:
+/// weighting colors by smoothness spends the palette where it shows.
+fn histogram(pixels: &[[u8; 4]], busy: &[f32]) -> Vec<Entry> {
     let mut pooled: HashMap<u32, (f64, [f64; 4]), BuildHasherDefault<KeyHasher>> =
         HashMap::default();
-    for (&pixel, &weight) in pixels.iter().zip(importance).filter(|(p, _)| p[3] > 0) {
+    for (&pixel, &busy) in pixels.iter().zip(busy).filter(|(p, _)| p[3] > 0) {
+        let weight = 1.0 / (1.0 + busy / IMPORTANCE);
         let [r, g, b, a] = pixel.map(|c| u32::from(c >> 3));
         let key = (r << 15) | (g << 10) | (b << 5) | a;
         let color = to_space(pixel);
@@ -274,9 +280,9 @@ fn refine(palette: &mut [Color], entries: &[Entry]) {
 /// neighbor, in distance space. Noise and edges hide quantization error, so
 /// dithering there only adds bytes; smooth areas need it against banding.
 #[allow(clippy::arithmetic_side_effects, reason = "coordinates stay inside the image")]
-fn activity(pixels: &[[u8; 4]], width: usize) -> Vec<f32> {
+fn activity(pixels: &[[u8; 4]], width: usize) -> Result<Vec<f32>> {
     let height = pixels.len() / width.max(1);
-    let mut out = vec![0.0_f32; pixels.len()];
+    let mut out = try_filled(0.0_f32, pixels.len())?;
     for y in 0..height {
         for x in 0..width {
             let i = y * width + x;
@@ -300,7 +306,7 @@ fn activity(pixels: &[[u8; 4]], width: usize) -> Vec<f32> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Maps every pixel to the palette with error diffusion (serpentine
@@ -317,11 +323,11 @@ fn remap(
     busy: &[f32],
     palette: &[Color],
     transparent: Option<u8>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     let nearest = Nearest::new(palette);
-    let mut out = vec![0_u8; pixels.len()];
+    let mut out = buffer::try_zeroed(pixels.len())?;
     // Errors for this row and the next, with a column of padding each side.
-    let mut errors = [vec![[0.0_f32; 4]; width + 2], vec![[0.0_f32; 4]; width + 2]];
+    let mut errors = [try_filled([0.0; 4], width + 2)?, try_filled([0.0; 4], width + 2)?];
     for (y, row) in pixels.chunks_exact(width.max(1)).enumerate() {
         let forward = y % 2 == 0;
         errors[1].fill([0.0; 4]);
@@ -365,30 +371,48 @@ fn remap(
         }
         errors.swap(0, 1);
     }
-    out
+    Ok(out)
 }
 
-/// Peak signal-to-noise ratio in dB between two images after a 2×2 box blur,
-/// in distance space, so that dithering patterns count as the eye averages them.
+/// An image as palette indexes.
+struct Mapped {
+    indexes: Vec<u8>,
+    palette: Vec<[u8; 4]>,
+}
+
+impl Mapped {
+    fn color(&self, index: u8) -> [u8; 4] {
+        self.palette.get(usize::from(index)).copied().unwrap_or([0; 4])
+    }
+}
+
+/// Peak signal-to-noise ratio in dB between an image and its palette version
+/// after a 2×2 box blur, in distance space, so that dithering patterns count
+/// as the eye averages them. Blocks cut off by the right and bottom borders
+/// average the pixels they have, and count for that many.
 #[allow(clippy::arithmetic_side_effects, reason = "coordinates stay below width and height")]
-fn blurred_psnr(a: &[[u8; 4]], b: &[[u8; 4]], width: usize) -> f32 {
-    let height = a.len() / width.max(1);
+fn blurred_psnr(pixels: &[[u8; 4]], mapped: &Mapped, width: usize) -> f32 {
+    let height = pixels.len() / width.max(1);
     let (mut squared, mut count) = (0.0_f64, 0.0_f64);
-    for y in (0..height.saturating_sub(1)).step_by(2) {
-        for x in (0..width.saturating_sub(1)).step_by(2) {
-            let block = |img: &[[u8; 4]]| -> Color {
-                let mut sum = [0.0; 4];
-                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    if let Some(&p) = img.get((y + dy) * width + x + dx) {
-                        for (s, c) in sum.iter_mut().zip(to_space(p)) {
-                            *s += c / 4.0;
-                        }
+    for y in (0..height).step_by(2) {
+        for x in (0..width).step_by(2) {
+            let (mut a, mut b, mut n) = ([0.0_f32; 4], [0.0_f32; 4], 0.0_f32);
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let at = (y + dy) * width + x + dx;
+                if x + dx < width
+                    && let (Some(&p), Some(&q)) = (pixels.get(at), mapped.indexes.get(at))
+                {
+                    let colors = to_space(p).into_iter().zip(to_space(mapped.color(q)));
+                    for ((a, b), (p, q)) in a.iter_mut().zip(&mut b).zip(colors) {
+                        *a += p;
+                        *b += q;
                     }
+                    n += 1.0;
                 }
-                sum
-            };
-            squared += f64::from(distance(&block(a), &block(b)));
-            count += 1.0;
+            }
+            let mean = distance(&a.map(|s| s / n), &b.map(|s| s / n));
+            squared += f64::from(mean) * f64::from(n);
+            count += f64::from(n);
         }
     }
     if squared == 0.0 {
@@ -400,6 +424,24 @@ fn blurred_psnr(a: &[[u8; 4]], b: &[[u8; 4]], width: usize) -> f32 {
     psnr
 }
 
+/// Whether the pixels have no more colors than a palette holds, so that a
+/// lossless one stores them exactly. All transparent pixels count as one.
+fn few_colors(pixels: impl Iterator<Item = [u8; 4]>) -> bool {
+    let mut distinct: HashSet<[u8; 4], BuildHasherDefault<KeyHasher>> = HashSet::default();
+    let mut last = None;
+    for p in pixels {
+        // Neighbors often share a color.
+        if last != Some(p) {
+            last = Some(p);
+            distinct.insert(if p[3] == 0 { [0; 4] } else { p });
+            if distinct.len() > MAX_COLORS {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// The image reduced to at most 256 colors as RGBA 8-bit, or `None` when it
 /// already has so few colors that lossless storage is as small, or when no
 /// palette keeps it above `quality` (0 to 100).
@@ -408,51 +450,47 @@ fn blurred_psnr(a: &[[u8; 4]], b: &[[u8; 4]], width: usize) -> f32 {
 ///
 /// [`rupamotion_image_core::Error::OutOfMemory`] if buffers cannot be allocated.
 pub(crate) fn quantize(image: &Image, quality: u8) -> Result<Option<Image>> {
-    let rgba = image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)?;
+    // 8-bit gray never has more than 256 colors.
+    if image.pixel_format() == PixelFormat::Gray8 {
+        return Ok(None);
+    }
+    let rgba = if image.pixel_format() == PixelFormat::Rgba8 {
+        Cow::Borrowed(image)
+    } else {
+        Cow::Owned(image.to_pixel_format(PixelFormat::Rgba8, &Limits::UNLIMITED)?)
+    };
     let width = usize::try_from(rgba.width()).unwrap_or(0);
-    let pixels: Vec<[u8; 4]> = rgba.data().as_chunks::<4>().0.to_vec();
-    if width == 0 || pixels.is_empty() {
+    let pixels = rgba.data().as_chunks::<4>().0;
+    if width == 0 || pixels.is_empty() || few_colors(pixels.iter().copied()) {
         return Ok(None);
     }
     let transparent = pixels.iter().any(|p| p[3] == 0);
-    // Few colors: a lossless palette already holds them exactly.
-    let mut distinct: HashSet<[u8; 4], BuildHasherDefault<KeyHasher>> = HashSet::default();
-    for &p in &pixels {
-        distinct.insert(if p[3] == 0 { [0; 4] } else { p });
-        if distinct.len() > MAX_COLORS {
-            break;
-        }
-    }
-    if distinct.len() <= MAX_COLORS {
-        return Ok(None);
-    }
 
-    // Smooth areas show every step between palette colors; busy ones hide
-    // them. Weighting colors by smoothness spends the palette where it shows.
-    let busy = activity(&pixels, width);
-    let importance: Vec<f32> = busy.iter().map(|&a| 1.0 / (1.0 + a / IMPORTANCE)).collect();
-    let entries = histogram(&pixels, &importance);
+    let busy = activity(pixels, width)?;
+    let entries = histogram(pixels, &busy);
     let target = min_psnr(quality);
 
     // The full palette first; then halve it while the quality holds, since
     // fewer colors compress better (graphics often need far fewer than 256).
-    let mut best: Option<Vec<[u8; 4]>> = None;
+    let mut best: Option<Mapped> = None;
     let mut colors = MAX_COLORS;
     while colors >= MIN_COLORS {
-        let attempt = attempt(&pixels, width, &busy, &entries, colors, transparent);
-        if blurred_psnr(&pixels, &attempt, width) < target {
+        let attempt = attempt(pixels, width, &busy, &entries, colors, transparent)?;
+        if blurred_psnr(pixels, &attempt, width) < target {
             break;
         }
         best = Some(attempt);
         colors /= 2;
     }
-    let Some(quantized) = best else { return Ok(None) };
-    let mut data = buffer::try_with_capacity(pixels.len().saturating_mul(4))?;
-    for color in &quantized {
-        data.extend_from_slice(color);
+    let (width, height) = (rgba.width(), rgba.height());
+    // Only the result is needed from here on.
+    drop((busy, rgba));
+    let Some(mapped) = best else { return Ok(None) };
+    let mut data = buffer::try_with_capacity(mapped.indexes.len().saturating_mul(4))?;
+    for &index in &mapped.indexes {
+        data.extend_from_slice(&mapped.color(index));
     }
-    Image::from_raw(rgba.width(), rgba.height(), PixelFormat::Rgba8, data, &Limits::UNLIMITED)
-        .map(Some)
+    Image::from_raw(width, height, PixelFormat::Rgba8, data, &Limits::UNLIMITED).map(Some)
 }
 
 /// The pixels mapped to a palette of `colors` entries (one of them reserved
@@ -464,7 +502,7 @@ fn attempt(
     entries: &[Entry],
     colors: usize,
     transparent: bool,
-) -> Vec<[u8; 4]> {
+) -> Result<Mapped> {
     let mut entries = entries.to_vec();
     let mut palette = median_cut(&mut entries, colors.saturating_sub(usize::from(transparent)));
     refine(&mut palette, &entries);
@@ -474,9 +512,8 @@ fn attempt(
     } else {
         None
     };
-    let indexes = remap(pixels, width, busy, &palette, transparent_index);
-    let rgb: Vec<[u8; 4]> = palette.iter().map(|&c| from_space(c)).collect();
-    indexes.iter().map(|&i| rgb.get(usize::from(i)).copied().unwrap_or([0; 4])).collect()
+    let indexes = remap(pixels, width, busy, &palette, transparent_index)?;
+    Ok(Mapped { indexes, palette: palette.iter().map(|&c| from_space(c)).collect() })
 }
 
 #[cfg(test)]
@@ -486,7 +523,7 @@ fn attempt(
     reason = "test pattern generators"
 )]
 mod tests {
-    use super::{Image, Limits, PixelFormat, quantize};
+    use super::{Image, Limits, Mapped, PixelFormat, blurred_psnr, quantize};
 
     fn gradient(width: u32, height: u32, alpha: bool) -> Image {
         let mut data = Vec::new();
@@ -518,6 +555,53 @@ mod tests {
         let quantized = quantize(&image, 50).unwrap().expect("a smooth gradient quantizes well");
         assert!(colors(&quantized) <= 256);
         assert_eq!((quantized.width(), quantized.height()), (256, 128));
+    }
+
+    #[test]
+    fn measures_every_pixel() {
+        let palette = vec![[0, 0, 0, 255], [255; 4]];
+        // One wrong pixel in the last row and column of odd-sized images.
+        for (width, height) in [(5, 3), (4, 3), (5, 2), (7, 1), (1, 7), (1, 1)] {
+            let pixels = vec![[0, 0, 0, 255]; width * height];
+            let mut indexes = vec![0; pixels.len()];
+            assert!(
+                blurred_psnr(
+                    &pixels,
+                    &Mapped { indexes: indexes.clone(), palette: palette.clone() },
+                    width
+                )
+                .is_infinite()
+            );
+            *indexes.last_mut().unwrap() = 1;
+            let mapped = Mapped { indexes, palette: palette.clone() };
+            let psnr = blurred_psnr(&pixels, &mapped, width);
+            assert!(psnr < 30.0, "{width}x{height}: {psnr}");
+        }
+    }
+
+    #[test]
+    fn single_rows_and_columns_keep_the_quality() {
+        // Noise that 256 colors cannot hold at quality 100.
+        let mut rng = 0x2545_F491_u32;
+        let data: Vec<u8> = (0..2000 * 4)
+            .map(|i| {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                if i % 4 == 3 { 255 } else { rng as u8 }
+            })
+            .collect();
+        for (width, height) in [(2000, 1), (1, 2000)] {
+            let image = Image::from_raw(
+                width,
+                height,
+                PixelFormat::Rgba8,
+                data.clone(),
+                &Limits::UNLIMITED,
+            )
+            .unwrap();
+            assert!(quantize(&image, 100).unwrap().is_none(), "{width}x{height}");
+        }
     }
 
     #[test]

@@ -22,12 +22,12 @@ faq:
 
 ## What you lose and gain by leaving PNG
 
-PNG is compressed, lossless, supports transparency and opens everywhere. For almost every purpose it is the better file. Leaving it costs you size above all: the BMP stores every pixel as is, so it is usually many times larger. A palette PNG, such as a [lossy PNG](/lossy-png/) or a small icon, grows the most, because its palette becomes full 24-bit color. Extras that PNG can carry, such as a color profile, gamma or text, do not come along.
+PNG is compressed, lossless, supports transparency and opens everywhere. For almost every purpose it is the better file. Leaving it costs you size above all: the BMP stores every pixel as is, so it is usually many times larger. A palette PNG, such as a [lossy PNG](/image/lossy-png/) or a small icon, grows the most, because its palette becomes full 24-bit color. Extras that PNG can carry, such as a color profile, gamma or text, do not come along.
 
 What you gain is simplicity. A BMP needs no decompression at all, so a program can read it with very little code. That is why older Windows software, simple drawing programs and some games and tools accept BMP but not PNG.
 
 ## When it is worth it
 
-Convert PNG to BMP only when something asks for it, for example a legacy program that refuses your PNG. If you just want a smaller or different file, keep the PNG and use the [PNG Compressor](/compress-png/) instead.
+Convert PNG to BMP only when something asks for it, for example a legacy program that refuses your PNG. If you just want a smaller or different file, keep the PNG and use the [PNG Compressor](/image/compress-png/) instead.
 
-For the BMP layouts this converter writes, and how other formats turn into BMP, see [Convert to BMP](/convert-to-bmp/). To go back later, [BMP to PNG](/bmp-to-png/) restores a small PNG with the same pixels.
+For the BMP layouts this converter writes, and how other formats turn into BMP, see [Convert to BMP](/image/convert-to-bmp/). To go back later, [BMP to PNG](/image/bmp-to-png/) restores a small PNG with the same pixels.

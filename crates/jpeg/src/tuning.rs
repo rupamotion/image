@@ -221,12 +221,7 @@ fn lossless() {
         let reader = crate::coefficients::read(&bytes, &Limits::default())
             .map(|_| ())
             .map_err(|e| e.to_string());
-        let out = crate::optimize_lossless(
-            &bytes,
-            rupamotion_image_core::Effort::Default,
-            false,
-            &Limits::default(),
-        );
+        let out = crate::optimize_lossless(&bytes, &Options::default(), &Limits::default());
         let name = path.file_name().unwrap().to_string_lossy();
         match out {
             Ok(out) => {

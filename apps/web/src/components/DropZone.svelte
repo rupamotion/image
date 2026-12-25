@@ -14,6 +14,29 @@ let { accept, onfiles, children }: Props = $props();
 
 let dragging = $state(false);
 
+/** Whether a drag brings files. Dragged text or links are left to the browser. */
+function hasFiles(event: DragEvent): boolean {
+  return event.dataTransfer?.types.includes("Files") ?? false;
+}
+
+function dragover(event: DragEvent) {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragging = true;
+}
+
+function dragleave(event: DragEvent) {
+  // Moving between elements also fires this; only leaving the window has no target.
+  if (event.relatedTarget === null) dragging = false;
+}
+
+function drop(event: DragEvent) {
+  dragging = false;
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  onfiles(event.dataTransfer?.files);
+}
+
 // Static, so the server renders it before the formats load.
 const title = $derived(
   accept.length === 1 ? `Drop ${SOURCE_LABELS[accept[0]!]} images here` : "Drop images here",
@@ -23,21 +46,12 @@ const names = $derived(
 );
 </script>
 
+<!-- The whole page takes drops: a file dropped next to the box would otherwise
+     open in the browser, in place of the page and its results. -->
+<svelte:window ondragover={dragover} ondragleave={dragleave} ondrop={drop} />
+
 <!-- The whole box is the file input's label: a button for the keyboard and screen readers. -->
-<label
-  class="drop"
-  class:dragging
-  ondragover={(event) => {
-    event.preventDefault();
-    dragging = true;
-  }}
-  ondragleave={() => (dragging = false)}
-  ondrop={(event) => {
-    event.preventDefault();
-    dragging = false;
-    onfiles(event.dataTransfer?.files);
-  }}
->
+<label class="drop" class:dragging>
   <input
     type="file"
     multiple

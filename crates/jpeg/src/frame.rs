@@ -38,6 +38,20 @@ pub(crate) struct FrameComponent {
     pub(crate) data_down: usize,
 }
 
+impl FrameComponent {
+    /// Appends the blocks of a scan of this component alone, as (`index`,
+    /// block index).
+    fn push_data_blocks(&self, index: usize, order: &mut Vec<(usize, usize)>) {
+        for y in 0..self.data_down {
+            order.extend((0..self.data_across).map(|x| (index, y * self.blocks_across + x)));
+        }
+    }
+}
+
+/// The components of a sequential scan, and its blocks in order, as
+/// (component index, block index).
+type SequentialScan<'a> = (Vec<&'a FrameComponent>, Vec<(usize, usize)>);
+
 /// A frame ready to write.
 pub(crate) struct Frame {
     pub(crate) width: u16,
@@ -48,20 +62,36 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
+    /// Blocks in each MCU of a scan of all components.
+    fn mcu_blocks(&self) -> usize {
+        self.components.iter().map(|c| c.sampling.0 * c.sampling.1).sum()
+    }
+
+    /// Whether one scan may hold all components: with several, an MCU has at
+    /// most 10 blocks (T.81 §B.2.3).
+    fn fits_one_scan(&self) -> bool {
+        self.components.len() == 1 || self.mcu_blocks() <= 10
+    }
+
     /// The order blocks are coded in a scan of all components: MCU by MCU,
     /// each component's blocks of the MCU in raster order. A single
     /// component is coded block by block over its data blocks.
-    pub(crate) fn scan_order(&self) -> Vec<(usize, usize)> {
+    pub(crate) fn scan_order(&self) -> Result<Vec<(usize, usize)>> {
+        let mut order = Vec::new();
         if let [only] = self.components.as_slice() {
-            return (0..only.data_down)
-                .flat_map(|y| (0..only.data_across).map(move |x| (0, y * only.blocks_across + x)))
-                .collect();
+            order
+                .try_reserve_exact(only.data_across * only.data_down)
+                .map_err(|_| Error::OutOfMemory)?;
+            only.push_data_blocks(0, &mut order);
+            return Ok(order);
         }
         let (mcus_across, mcus_down) = match self.components.first() {
             Some(c) => (c.blocks_across / c.sampling.0.max(1), c.blocks_down / c.sampling.1.max(1)),
             None => (0, 0),
         };
-        let mut order = Vec::new();
+        order
+            .try_reserve_exact(mcus_across * mcus_down * self.mcu_blocks())
+            .map_err(|_| Error::OutOfMemory)?;
         for my in 0..mcus_down {
             for mx in 0..mcus_across {
                 for (index, component) in self.components.iter().enumerate() {
@@ -77,7 +107,25 @@ impl Frame {
                 }
             }
         }
-        order
+        Ok(order)
+    }
+
+    /// The scans of a sequential file, as the components of each and the
+    /// order of its blocks: one scan, or one for each component.
+    fn sequential_scans(&self) -> Result<Vec<SequentialScan<'_>>> {
+        if self.fits_one_scan() {
+            return Ok(vec![(self.components.iter().collect(), self.scan_order()?)]);
+        }
+        let mut scans = Vec::new();
+        for (index, component) in self.components.iter().enumerate() {
+            let mut order = Vec::new();
+            order
+                .try_reserve_exact(component.data_across * component.data_down)
+                .map_err(|_| Error::OutOfMemory)?;
+            component.push_data_blocks(index, &mut order);
+            scans.push((vec![component], order));
+        }
+        Ok(scans)
     }
 
     /// Whether every quantization table fits 8 bits, as baseline needs.
@@ -118,27 +166,19 @@ impl Frame {
         write_segment(out, marker, &payload)
     }
 
-    /// The file after `header` (SOI and metadata) as one sequential scan
-    /// with optimal Huffman tables.
+    /// The file after `header` (SOI and metadata) as sequential scans, one
+    /// if possible, with optimal Huffman tables.
     pub(crate) fn sequential(&self, header: &[u8]) -> Result<Vec<u8>> {
-        let order = self.scan_order();
+        let scans = self.sequential_scans()?;
         // Two tables each: one for component class 0 (luminance), one for
         // class 1. Their statistics follow the scan, as DC values are coded
         // as differences.
         let mut freqs = [[[0_u32; 256]; 2]; 2];
-        let mut previous = vec![0_i16; self.components.len()];
-        for &(index, at) in &order {
-            let (Some(component), Some(last)) =
-                (self.components.get(index), previous.get_mut(index))
-            else {
-                continue;
-            };
-            let Some(block) = component.blocks.get(at) else { continue };
+        self.visit(scans.iter().flat_map(|(_, order)| order), |component, block, last| {
             let [luma, chroma] = &mut freqs;
             let [dc, ac] = if component.table == 1 { chroma } else { luma };
-            count(block, *last, dc, ac);
-            *last = block[0];
-        }
+            count(block, last, dc, ac);
+        });
         let classes = if self.components.iter().any(|c| c.table == 1) { 2 } else { 1 };
         let huffman: Vec<[Table; 2]> =
             freqs.iter().take(classes).map(|[dc, ac]| [optimal(dc), optimal(ac)]).collect();
@@ -153,33 +193,44 @@ impl Frame {
             }
         }
         write_huffman(&mut out, &tables)?;
-        let mut scan = vec![u8::try_from(self.components.len()).unwrap_or(3)];
-        for component in &self.components {
-            let table = u8::try_from(component.table).unwrap_or(0);
-            scan.extend_from_slice(&[component.id, (table << 4) | table]);
+        for (components, order) in &scans {
+            let mut scan = vec![u8::try_from(components.len()).unwrap_or(3)];
+            for component in components {
+                let table = u8::try_from(component.table).unwrap_or(0);
+                scan.extend_from_slice(&[component.id, (table << 4) | table]);
+            }
+            // Spectral selection 0 to 63, no successive approximation.
+            scan.extend_from_slice(&[0, 63, 0]);
+            write_segment(&mut out, 0xDA, &scan)?;
+            let mut writer = BitWriter::new(out);
+            self.visit(order, |component, block, last| {
+                if let Some([dc, ac]) = huffman.get(component.table) {
+                    encode_block(&mut writer, block, last, dc, ac);
+                }
+            });
+            out = writer.finish()?;
         }
-        // Spectral selection 0 to 63, no successive approximation.
-        scan.extend_from_slice(&[0, 63, 0]);
-        write_segment(&mut out, 0xDA, &scan)?;
-        let mut writer = BitWriter::new(out);
-        let mut previous = vec![0_i16; self.components.len()];
-        for &(index, at) in &order {
-            let (Some(component), Some(last)) =
-                (self.components.get(index), previous.get_mut(index))
-            else {
-                continue;
-            };
-            let (Some(block), Some([dc, ac])) =
-                (component.blocks.get(at), huffman.get(component.table))
-            else {
-                continue;
-            };
-            encode_block(&mut writer, block, *last, dc, ac);
-            *last = block[0];
-        }
-        let mut out = writer.finish();
         out.extend_from_slice(&[0xFF, 0xD9]);
         Ok(out)
+    }
+
+    /// Calls `f` with each block of `order`, its component, and the DC value
+    /// of the component's block before (0 for its first).
+    pub(crate) fn visit<'a>(
+        &self,
+        order: impl IntoIterator<Item = &'a (usize, usize)>,
+        mut f: impl FnMut(&FrameComponent, &[i16; 64], i16),
+    ) {
+        let mut previous = vec![0_i16; self.components.len()];
+        for &(index, at) in order {
+            if let (Some(component), Some(last)) =
+                (self.components.get(index), previous.get_mut(index))
+                && let Some(block) = component.blocks.get(at)
+            {
+                f(component, block, *last);
+                *last = block[0];
+            }
+        }
     }
 
     /// The components as the progressive coder sees them.
@@ -199,13 +250,13 @@ impl Frame {
     /// The file after `header` as the progressive scans of `script`, each
     /// with its own tables.
     pub(crate) fn progressive(&self, header: &[u8], script: &[Scan]) -> Result<Vec<u8>> {
-        let order = self.scan_order();
+        let order = self.scan_order()?;
         let components = self.views();
         let mut out = header.to_vec();
         self.write_quantization(&mut out)?;
         self.write_header(&mut out, 0xC2)?;
         for scan in script {
-            let coded = code_scan(scan, &components, &order);
+            let coded = code_scan(scan, &components, &order)?;
             let tables: Vec<(u8, &Table)> =
                 coded.tables.iter().map(|(id, class, table)| ((class << 4) | id, table)).collect();
             if !tables.is_empty() {
@@ -222,6 +273,7 @@ impl Frame {
             }
             header.extend_from_slice(&[scan.start, scan.end, (scan.high << 4) | scan.low]);
             write_segment(&mut out, 0xDA, &header)?;
+            out.try_reserve(coded.data.len()).map_err(|_| Error::OutOfMemory)?;
             out.extend_from_slice(&coded.data);
         }
         out.extend_from_slice(&[0xFF, 0xD9]);
@@ -234,11 +286,9 @@ impl Frame {
     pub(crate) fn scripts(&self) -> [Vec<Scan>; 2] {
         let all: Vec<usize> = (0..self.components.len()).collect();
         let chroma: Vec<usize> = (1..self.components.len()).collect();
-        // DC scans may interleave at most 10 blocks per MCU (T.81 §B.2.3).
-        let interleave = self.components.len() > 1
-            && self.components.iter().map(|c| c.sampling.0 * c.sampling.1).sum::<usize>() <= 10;
+        let interleave = self.fits_one_scan();
         let dc = |high: u8, low: u8| -> Vec<Scan> {
-            if interleave || all.len() == 1 {
+            if interleave {
                 vec![Scan::new(all.clone(), 0, 0, high, low)]
             } else {
                 all.iter().map(|&c| Scan::new(vec![c], 0, 0, high, low)).collect()
@@ -267,13 +317,12 @@ impl Frame {
     /// and DC scans interleaved or not. A scan's size depends only on itself,
     /// so each choice is priced on its own (as mozjpeg's scan optimization
     /// does, with a search of our own).
-    pub(crate) fn searched_script(&self) -> Vec<Scan> {
-        let order = self.scan_order();
+    pub(crate) fn searched_script(&self) -> Result<Vec<Scan>> {
+        let order = self.scan_order()?;
         let components = self.views();
         let cost = |scan: &Scan| scan_bits(scan, &components, &order);
         let all: Vec<usize> = (0..self.components.len()).collect();
-        let interleave = self.components.len() > 1
-            && self.components.iter().map(|c| c.sampling.0 * c.sampling.1).sum::<usize>() <= 10;
+        let interleave = self.components.len() > 1 && self.fits_one_scan();
 
         // DC: one scan for all components or one each, sent whole or with
         // its last bit in a refinement scan.
@@ -351,7 +400,7 @@ impl Frame {
         if deepest == 0 {
             script.extend(dc_refine);
         }
-        script
+        Ok(script)
     }
 }
 

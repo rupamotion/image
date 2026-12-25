@@ -9,6 +9,8 @@ pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A,
 pub(crate) struct Chunk<'a> {
     pub(crate) kind: [u8; 4],
     pub(crate) data: &'a [u8],
+    /// Comes after the image data, where it must stay if copied.
+    pub(crate) after_idat: bool,
 }
 
 impl Chunk<'_> {
@@ -23,24 +25,86 @@ impl Chunk<'_> {
     }
 }
 
-/// Every chunk up to and including `IEND`. Checks lengths, not CRCs: the
-/// decoder verifies those while reading the image.
+/// Every chunk up to and including `IEND`, without ancillary chunks whose CRC
+/// is wrong: decoders skip those, and copying one would give it a valid CRC.
+/// The decoder verifies critical chunks while reading the image. It reads no
+/// further than the image data, so damage after that only ends the list.
 pub(crate) fn read_chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>> {
-    let mut reader = Reader::new(bytes);
-    if reader.array::<8>()? != SIGNATURE {
-        return Err(Error::Malformed { reason: "missing PNG signature" });
-    }
     let mut chunks = Vec::new();
-    loop {
-        let len = usize::try_from(reader.u32_be()?)
-            .map_err(|_| Error::Malformed { reason: "PNG chunk too long" })?;
-        let kind = reader.array::<4>()?;
-        let data = reader.take(len)?;
-        reader.skip(4)?; // CRC
-        chunks.push(Chunk { kind, data });
-        if &kind == b"IEND" {
-            return Ok(chunks);
+    let mut reader = Chunks::new(bytes)?;
+    while let Some(chunk) = reader.next() {
+        match chunk {
+            Ok(chunk) => chunks.push(chunk),
+            Err(_) if reader.seen_idat => break,
+            Err(error) => return Err(error),
         }
+    }
+    Ok(chunks)
+}
+
+/// The ICC profile chunk's data, if the file has a usable one. Damage
+/// elsewhere in the file is not reported.
+pub(crate) fn find_profile(bytes: &[u8]) -> Option<&[u8]> {
+    Chunks::new(bytes)
+        .ok()?
+        .map_while(Result::ok)
+        .take_while(|chunk| !chunk.after_idat && &chunk.kind != b"IDAT")
+        .find(|chunk| &chunk.kind == b"iCCP")
+        .map(|chunk| chunk.data)
+}
+
+/// Reads chunks one by one, ending after `IEND` or an error.
+struct Chunks<'a> {
+    reader: Reader<'a>,
+    seen_idat: bool,
+    /// Another chunk came after the image data: a later `IDAT` is not part of it.
+    idat_over: bool,
+    done: bool,
+}
+
+impl<'a> Chunks<'a> {
+    fn new(bytes: &'a [u8]) -> Result<Self> {
+        let mut reader = Reader::new(bytes);
+        if reader.array::<8>()? != SIGNATURE {
+            return Err(Error::Malformed { reason: "missing PNG signature" });
+        }
+        Ok(Self { reader, seen_idat: false, idat_over: false, done: false })
+    }
+
+    /// The next chunk and whether its CRC is right (assumed for critical chunks).
+    fn read(&mut self) -> Result<(Chunk<'a>, bool)> {
+        let len = usize::try_from(self.reader.u32_be()?)
+            .map_err(|_| Error::Malformed { reason: "PNG chunk too long" })?;
+        let kind = self.reader.array::<4>()?;
+        let data = self.reader.take(len)?;
+        let crc = self.reader.u32_be()?;
+        self.idat_over |= self.seen_idat && &kind != b"IDAT";
+        let after_idat = self.idat_over;
+        self.seen_idat |= &kind == b"IDAT";
+        let chunk = Chunk { kind, data, after_idat };
+        Ok((chunk, !chunk.is_ancillary() || crc == crc32(&[&kind, data])))
+    }
+}
+
+impl<'a> Iterator for Chunks<'a> {
+    type Item = Result<Chunk<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while !self.done {
+            match self.read() {
+                Ok((chunk, intact)) => {
+                    self.done = &chunk.kind == b"IEND";
+                    if intact {
+                        return Some(Ok(chunk));
+                    }
+                }
+                Err(error) => {
+                    self.done = true;
+                    return Some(Err(error));
+                }
+            }
+        }
+        None
     }
 }
 
@@ -104,13 +168,31 @@ mod tests {
         assert_eq!(
             chunks,
             vec![
-                Chunk { kind: *b"tEXt", data: b"key\0value" },
-                Chunk { kind: *b"IEND", data: b"" },
+                Chunk { kind: *b"tEXt", data: b"key\0value", after_idat: false },
+                Chunk { kind: *b"IEND", data: b"", after_idat: false },
             ]
         );
         assert!(chunks[0].is_ancillary() && chunks[0].is_safe_to_copy());
         assert!(!chunks[1].is_ancillary());
-        assert!(read_chunks(&bytes[..bytes.len() - 1]).is_err());
+        assert!(read_chunks(&bytes[..bytes.len() - 1]).is_err(), "no image data before the damage");
         assert!(read_chunks(b"not a png").is_err());
+    }
+
+    #[test]
+    fn skips_damaged_ancillary_chunks_and_notes_their_side() {
+        let mut bytes = SIGNATURE.to_vec();
+        write_chunk(&mut bytes, *b"tEXt", b"damaged").unwrap();
+        let end = bytes.len();
+        bytes[end - 1] ^= 1; // its CRC
+        write_chunk(&mut bytes, *b"tIME", b"before").unwrap();
+        write_chunk(&mut bytes, *b"IDAT", b"").unwrap();
+        write_chunk(&mut bytes, *b"tEXt", b"after").unwrap();
+        write_chunk(&mut bytes, *b"IEND", b"").unwrap();
+        let found: Vec<_> =
+            read_chunks(&bytes).unwrap().iter().map(|c| (c.kind, c.after_idat)).collect();
+        assert_eq!(
+            found,
+            [(*b"tIME", false), (*b"IDAT", false), (*b"tEXt", true), (*b"IEND", true)]
+        );
     }
 }

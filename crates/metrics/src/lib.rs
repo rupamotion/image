@@ -1,8 +1,10 @@
 //! Image quality metrics: how close a compressed image is to its original.
 //!
-//! [`ssim`] follows the structural similarity index as x264 and ffmpeg
-//! compute it (8×8 windows every 4 pixels, on each of R, G and B), so its
-//! numbers compare with `ffmpeg -lavfi ssim`. [`psnr`] is the peak
+//! [`ssim`] is the structural similarity index over the windows x264 and
+//! ffmpeg use (8×8 pixels, every 4 pixels), on each of R, G and B. Its
+//! constants are those of the original paper. x264 and ffmpeg use a smaller
+//! first constant (theirs lacks a factor of 64), so the numbers of
+//! `ffmpeg -lavfi ssim` differ slightly, most in dark areas. [`psnr`] is the peak
 //! signal-to-noise ratio over the same planes. Perceptual metrics
 //! (SSIMULACRA2, Butteraugli) are to come.
 
@@ -44,7 +46,7 @@ pub fn ssim(a: &Image, b: &Image) -> Result<f64> {
     Ok(planes.iter().sum::<f64>() / 3.0)
 }
 
-/// SSIM of one channel of interleaved RGB data, as x264 computes it.
+/// SSIM of one channel of interleaved RGB data.
 fn plane_ssim(a: &[u8], b: &[u8], width: usize, height: usize, channel: usize) -> f64 {
     // Sums over 4×4 cells; each 8×8 window adds four neighbors.
     let (cells_x, cells_y) = (width / 4, height / 4);
@@ -66,6 +68,7 @@ fn plane_ssim(a: &[u8], b: &[u8], width: usize, height: usize, channel: usize) -
             }
         }
     }
+    // (0.01 · 255)² and (0.03 · 255)², scaled as the sums below are.
     let c1 = 0.01 * 0.01 * 255.0 * 255.0 * 64.0 * 64.0;
     let c2 = 0.03 * 0.03 * 255.0 * 255.0 * 64.0 * 63.0;
     let (mut total, mut windows) = (0.0, 0_u64);

@@ -11,7 +11,10 @@
     reason = "pixel channels are bytes and positions stay below the pixel count"
 )]
 
+use rupamotion_image_core::Result;
+
 use super::codes::nlog2n;
+use crate::alloc;
 
 const fn channel(p: u32, shift: u32) -> u32 {
     (p >> shift) & 0xff
@@ -153,13 +156,18 @@ fn tile_histogram(residuals: impl Iterator<Item = u32>) -> ([[u32; 256]; 4], u32
 /// the fewest bits to the residuals chosen so far, and returns the modes.
 /// (Choosing each tile again against all the others' residuals was tried: it
 /// made photographs slightly larger.)
-pub(crate) fn choose_predictors(argb: &[u32], width: usize, bits: u8, modes: &[u8]) -> Vec<u8> {
+pub(crate) fn choose_predictors(
+    argb: &[u32],
+    width: usize,
+    bits: u8,
+    modes: &[u8],
+) -> Result<Vec<u8>> {
     let height = argb.len() / width;
     let tile = 1_usize << bits;
     let (tiles_w, tiles_h) = (width.div_ceil(tile), height.div_ceil(tile));
     let mut acc = [[0_u32; 256]; 4];
     let mut acc_total = 0_u32;
-    let mut chosen = Vec::with_capacity(tiles_w * tiles_h);
+    let mut chosen = alloc::with_capacity(tiles_w * tiles_h)?;
     let mut residuals = Vec::with_capacity(tile * tile);
     for ty in 0..tiles_h {
         for tx in 0..tiles_w {
@@ -189,19 +197,19 @@ pub(crate) fn choose_predictors(argb: &[u32], width: usize, bits: u8, modes: &[u
             chosen.push(best.1);
         }
     }
-    chosen
+    Ok(chosen)
 }
 
 /// Replaces `argb` with its residuals under the chosen modes.
 pub(crate) fn apply_predictors(argb: &mut [u32], width: usize, bits: u8, modes: &[u8]) {
     let height = argb.len() / width;
     let tiles_w = width.div_ceil(1 << bits);
-    let original = argb.to_vec();
-    for y in 0..height {
-        for x in 0..width {
+    // Last to first, since a prediction reads only pixels before its own.
+    for y in (0..height).rev() {
+        for x in (0..width).rev() {
             let i = y * width + x;
             let mode = modes[(y >> bits) * tiles_w + (x >> bits)];
-            argb[i] = sub_pixels(original[i], prediction(&original, width, i, x, y, mode));
+            argb[i] = sub_pixels(argb[i], prediction(argb, width, i, x, y, mode));
         }
     }
 }
@@ -253,14 +261,14 @@ fn channel_bits(acc: &[u32; 256], acc_total: u32, values: &[u32; 256], n: u32) -
 
 /// Chooses cross-color multipliers per tile: green-to-red for the red
 /// residuals, then green-to-blue and red-to-blue for the blue ones.
-pub(crate) fn choose_multipliers(argb: &[u32], width: usize, bits: u8) -> Vec<Multipliers> {
+pub(crate) fn choose_multipliers(argb: &[u32], width: usize, bits: u8) -> Result<Vec<Multipliers>> {
     let height = argb.len() / width;
     let tile = 1_usize << bits;
     let (tiles_w, tiles_h) = (width.div_ceil(tile), height.div_ceil(tile));
     let mut acc_red = [0_u32; 256];
     let mut acc_blue = [0_u32; 256];
     let mut acc_total = 0_u32;
-    let mut out = Vec::with_capacity(tiles_w * tiles_h);
+    let mut out = alloc::with_capacity(tiles_w * tiles_h)?;
     let mut pixels: Vec<(i8, i8, u8, u8)> = Vec::with_capacity(tile * tile);
     let mut prev = Multipliers::default();
     for ty in 0..tiles_h {
@@ -338,7 +346,7 @@ pub(crate) fn choose_multipliers(argb: &[u32], width: usize, bits: u8) -> Vec<Mu
             prev = m;
         }
     }
-    out
+    Ok(out)
 }
 
 /// Applies the cross-color transform with the chosen multipliers.
@@ -355,23 +363,45 @@ pub(crate) fn apply_multipliers(
     }
 }
 
-/// The distinct colors of `argb` if there are at most 256, sorted.
-pub(crate) fn palette(argb: &[u32]) -> Option<Vec<u32>> {
-    let mut colors: Vec<u32> = Vec::with_capacity(257);
-    let mut last = None;
-    for &p in argb {
-        if last == Some(p) {
-            continue;
-        }
-        last = Some(p);
-        if let Err(at) = colors.binary_search(&p) {
-            if colors.len() == 256 {
-                return None;
+/// The colors of an image that has at most 256, and its pixels as indexes.
+pub(crate) struct Palette {
+    /// The distinct colors, sorted.
+    pub(crate) colors: Vec<u32>,
+    /// Each pixel's index in `colors`.
+    indexes: Vec<u8>,
+}
+
+impl Palette {
+    /// The palette of `argb`, or `None` when it has over 256 colors.
+    pub(crate) fn of(argb: &[u32]) -> Result<Option<Self>> {
+        let mut colors: Vec<u32> = Vec::with_capacity(257);
+        let mut last = None;
+        for &p in argb {
+            if last == Some(p) {
+                continue;
             }
-            colors.insert(at, p);
+            last = Some(p);
+            if let Err(at) = colors.binary_search(&p) {
+                if colors.len() == 256 {
+                    return Ok(None);
+                }
+                colors.insert(at, p);
+            }
         }
+        let mut last = (0, 0);
+        let indexes = alloc::collected(argb.iter().map(|&p| {
+            if last.0 != p || colors[last.1] != p {
+                last = (p, colors.binary_search(&p).unwrap_or(0));
+            }
+            last.1 as u8
+        }))?;
+        Ok(Some(Self { colors, indexes }))
     }
-    Some(colors)
+
+    /// The order of `colors` as it is.
+    pub(crate) fn sorted_order(&self) -> Vec<usize> {
+        (0..self.colors.len()).collect()
+    }
 }
 
 /// How many pixels share one byte for a palette of `len` colors, as a shift.
@@ -384,46 +414,44 @@ pub(crate) const fn bundle_bits(len: usize) -> u8 {
     }
 }
 
-/// The image of palette indexes, packed `1 << bundle_bits` to a pixel, and
-/// its width. `colors` may be in any order.
-pub(crate) fn index_image(argb: &[u32], width: usize, colors: &[u32]) -> (Vec<u32>, usize) {
-    let mut lookup: Vec<(u32, u32)> = colors.iter().zip(0..).map(|(&c, i)| (c, i)).collect();
-    lookup.sort_unstable();
-    let height = argb.len() / width;
-    let bits = bundle_bits(colors.len());
-    let per = 1_usize << bits;
-    let bits_per_index = 8 >> bits;
-    let packed_w = width.div_ceil(per);
-    let mut out = vec![0xff00_0000_u32; packed_w * height];
-    let mut last: Option<(u32, u32)> = None;
-    for y in 0..height {
-        for x in 0..width {
-            let p = argb[y * width + x];
-            let index = match last {
-                Some((color, index)) if color == p => index,
-                _ => {
-                    let found =
-                        lookup.binary_search_by_key(&p, |&(c, _)| c).map_or(0, |at| lookup[at].1);
-                    last = Some((p, found));
-                    found
-                }
-            };
-            out[y * packed_w + x / per] |= index << (8 + (x % per) * bits_per_index);
+impl Palette {
+    /// The image of indexes into the colors in `order`, packed
+    /// `1 << bundle_bits` to a pixel, and its width.
+    pub(crate) fn index_image(&self, width: usize, order: &[usize]) -> Result<(Vec<u32>, usize)> {
+        let mut place = [0_u32; 256];
+        for (at, &k) in (0..).zip(order) {
+            place[k] = at;
         }
+        let height = self.indexes.len() / width;
+        let bits = bundle_bits(order.len());
+        let per = 1_usize << bits;
+        let bits_per_index = 8 >> bits;
+        let packed_w = width.div_ceil(per);
+        let mut out = alloc::with_capacity(packed_w * height)?;
+        for row in self.indexes.chunks(width) {
+            out.extend(row.chunks(per).map(|bundle| {
+                let indexes = bundle.iter().zip(0..);
+                indexes.fold(0xff00_0000, |pixel, (&index, x)| {
+                    pixel | (place[usize::from(index)] << (8 + x * bits_per_index))
+                })
+            }));
+        }
+        Ok((out, packed_w))
     }
-    (out, packed_w)
+    /// The colors ordered so that those which touch in the image (left or top
+    /// neighbors) get nearby indexes, which makes the indexes predictable from
+    /// their neighbors (Zeng's method, as modified by libwebp: the next color
+    /// is the one touching the placed ones most, put at the end it touches more).
+    pub(crate) fn touch_order(&self, width: usize) -> Vec<usize> {
+        touch_order(&self.colors, &self.indexes, width)
+    }
 }
 
-/// `colors` reordered so that colors which touch in the image (left or top
-/// neighbors) get nearby indexes, which makes the indexes predictable from
-/// their neighbors (Zeng's method, as modified by libwebp: the next color is
-/// the one touching the placed ones most, put at the end it touches more).
-pub(crate) fn touch_order(argb: &[u32], width: usize, colors: &[u32]) -> Vec<u32> {
+fn touch_order(colors: &[u32], indexes: &[u8], width: usize) -> Vec<usize> {
     let n = colors.len();
     if n < 3 {
-        return colors.to_vec();
+        return (0..n).collect();
     }
-    let indexes = index_image_unpacked(argb, colors);
     let mut touch = vec![0_u64; n * n];
     for (i, &c) in indexes.iter().enumerate() {
         let c = c as usize;
@@ -491,7 +519,7 @@ pub(crate) fn touch_order(argb: &[u32], width: usize, colors: &[u32]) -> Vec<u32
     if b < a {
         order = bright;
     }
-    order.into_iter().map(|k| colors[k]).collect()
+    order
 }
 
 /// Moves single colors to the place where they lower [`spread`] most, while
@@ -569,25 +597,6 @@ fn spread(order: &[usize], touch: &[u64], n: usize) -> u64 {
     sum
 }
 
-/// Each pixel's index in `colors` (any order), one byte each.
-fn index_image_unpacked(argb: &[u32], colors: &[u32]) -> Vec<u8> {
-    // (u32, u32) pairs, as `index_image` sorts, so one sort serves both.
-    let mut lookup: Vec<(u32, u32)> = colors.iter().zip(0..).map(|(&c, i)| (c, i)).collect();
-    lookup.sort_unstable();
-    let mut last: Option<(u32, u8)> = None;
-    argb.iter()
-        .map(|&p| match last {
-            Some((color, index)) if color == p => index,
-            _ => {
-                let found =
-                    lookup.binary_search_by_key(&p, |&(c, _)| c).map_or(0, |at| lookup[at].1 as u8);
-                last = Some((p, found));
-                found
-            }
-        })
-        .collect()
-}
-
 /// The palette as written: each entry minus the one before it.
 pub(crate) fn palette_deltas(colors: &[u32]) -> Vec<u32> {
     let mut prev = 0;
@@ -604,7 +613,8 @@ pub(crate) fn palette_deltas(colors: &[u32]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Multipliers, add_pixels, delta, predict, spread, sub_pixels, subtract_green, touch_order,
+        Multipliers, Palette, add_pixels, apply_predictors, delta, predict, prediction, spread,
+        sub_pixels, subtract_green,
     };
 
     #[test]
@@ -643,6 +653,33 @@ mod tests {
     }
 
     #[test]
+    fn residuals_give_the_pixels_back() {
+        let width = 9;
+        let pixels: Vec<u32> = (0..width as u32 * 7).map(|i| i.wrapping_mul(0x0135_79bd)).collect();
+        let modes = [11, 12, 13, 5, 3, 10];
+        let mut residuals = pixels.clone();
+        apply_predictors(&mut residuals, width, 2, &modes);
+        // As a decoder does: first to last, from the pixels already back.
+        for i in 0..residuals.len() {
+            let (x, y) = (i % width, i / width);
+            let p = prediction(&residuals, width, i, x, y, modes[y / 4 * 3 + x / 4]);
+            residuals[i] = add_pixels(residuals[i], p);
+        }
+        assert_eq!(residuals, pixels);
+    }
+
+    #[test]
+    fn index_images_bundle_small_palettes() {
+        let palette = Palette::of(&[7, 7, 9, 7, 9, 9]).unwrap().unwrap();
+        let (image, width) = palette.index_image(3, &palette.sorted_order()).unwrap();
+        assert_eq!((image, width), (vec![0xff00_0400, 0xff00_0600], 1));
+        // Colors in the other order: 9 is 0 and 7 is 1.
+        let (image, _) = palette.index_image(3, &[1, 0]).unwrap();
+        assert_eq!(image, [0xff00_0300, 0xff00_0100]);
+        assert!(Palette::of(&(0..257).collect::<Vec<u32>>()).unwrap().is_none());
+    }
+
+    #[test]
     fn touch_order_keeps_every_color_and_brings_touching_ones_together() {
         // Stripes of colors 0, 5, 1, 4, 2, 3 (by value) side by side: the
         // order should follow the stripes.
@@ -650,7 +687,10 @@ mod tests {
         let stripes = [0, 5, 1, 4, 2, 3];
         let width = 24;
         let argb: Vec<u32> = (0..width * 8).map(|i| colors[stripes[i % width / 4]]).collect();
-        let ordered = touch_order(&argb, width, &colors);
+        let palette = Palette::of(&argb).unwrap().unwrap();
+        assert_eq!(palette.colors, colors);
+        let order = palette.touch_order(width);
+        let ordered: Vec<u32> = order.iter().map(|&k| colors[k]).collect();
         let mut sorted = ordered.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, colors);

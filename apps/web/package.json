@@ -7,7 +7,7 @@
     "build": "astro check && svelte-check && astro build",
     "preview": "astro preview",
     "check": "astro check && svelte-check",
-    "deploy:cloudflare": "pnpm run build && wrangler deploy",
+    "deploy:cloudflare": "pnpm run build && npm ci --prefix ../../deploy --ignore-scripts && node ../../deploy/node_modules/wrangler/bin/wrangler.js deploy",
     "test": "node --test \"test/*.test.ts\""
   },
   "dependencies": {

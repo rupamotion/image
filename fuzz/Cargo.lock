@@ -173,11 +173,10 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rupamotion-image"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rupamotion-image-basic",
  "rupamotion-image-core",
- "rupamotion-image-gif",
  "rupamotion-image-jpeg",
  "rupamotion-image-png",
  "rupamotion-image-webp",
@@ -185,33 +184,29 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-basic"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rupamotion-image-core",
 ]
 
 [[package]]
 name = "rupamotion-image-core"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "rupamotion-image-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "rupamotion-image",
  "rupamotion-image-core",
  "rupamotion-image-png",
 ]
 
 [[package]]
-name = "rupamotion-image-gif"
-version = "0.0.0"
-
-[[package]]
 name = "rupamotion-image-jpeg"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rupamotion-image-core",
  "zune-jpeg",
@@ -219,14 +214,14 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-metrics"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rupamotion-image-core",
 ]
 
 [[package]]
 name = "rupamotion-image-png"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "png",
  "rupamotion-image-core",
@@ -234,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "rupamotion-image-webp"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "image-webp",
  "rupamotion-image-core",

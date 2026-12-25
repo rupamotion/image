@@ -16,12 +16,13 @@
     reason = "style lints relaxed for dense codec arithmetic; positions stay below the pixel count, lengths below 4096"
 )]
 
-use rupamotion_image_core::Effort;
+use rupamotion_image_core::{Effort, Result};
 
 use super::codes::{
     DistanceCodes, Histogram, MAX_LENGTH, Meta, NUM_DISTANCE, NUM_LENGTH, NUM_LITERAL, Symbol,
     cache_size, prefix,
 };
+use crate::alloc;
 
 /// Farthest distance a copy can reach.
 const WINDOW: usize = (1 << 20) - 120;
@@ -41,6 +42,78 @@ pub(crate) fn cache_index(argb: u32, bits: u8) -> usize {
     (argb.wrapping_mul(CACHE_MULTIPLIER) >> (32 - u32::from(bits))) as usize
 }
 
+/// One element of a parse in 32 bits, since a parse can hold one per pixel:
+/// the distance of a copy in the low 20 bits and its length less one in the
+/// high 12, or distance 0 for a single pixel, coded as a literal or through
+/// the color cache. The pixel itself is looked up where the step is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Step(u32);
+
+impl Step {
+    pub(crate) const LITERAL: Self = Self(0);
+    pub(crate) const CACHED: Self = Self(1 << 20);
+
+    /// A copy of `len` pixels (1 to 4096) from `distance` back (1 to [`WINDOW`]).
+    const fn copy(len: usize, distance: usize) -> Self {
+        Self(((len as u32 - 1) << 20) | distance as u32)
+    }
+
+    /// Length and distance, or `None` for a single pixel.
+    const fn as_copy(self) -> Option<(usize, usize)> {
+        let distance = self.0 & 0xf_ffff;
+        if distance == 0 {
+            return None;
+        }
+        Some(((self.0 >> 20) as usize + 1, distance as usize))
+    }
+
+    const fn pixels(self) -> usize {
+        match self.as_copy() {
+            Some((len, _)) => len,
+            None => 1,
+        }
+    }
+}
+
+/// An image and the steps that code it.
+#[derive(Clone, Copy)]
+pub(crate) struct Coding<'a> {
+    pub(crate) argb: &'a [u32],
+    pub(crate) width: usize,
+    pub(crate) codes: &'a DistanceCodes,
+    pub(crate) steps: &'a [Step],
+    pub(crate) cache_bits: u8,
+}
+
+impl Coding<'_> {
+    /// The symbols, each with the position it starts at.
+    pub(crate) fn symbols(&self) -> impl Iterator<Item = (usize, Symbol)> {
+        let mut pos = 0;
+        self.steps.iter().map(move |&step| {
+            let at = pos;
+            pos += step.pixels();
+            let symbol = match step.as_copy() {
+                Some((len, distance)) => {
+                    Symbol::Copy { len: len as u16, code: self.codes.code(distance) }
+                }
+                None if step == Step::CACHED => {
+                    Symbol::Cache(cache_index(self.argb[at], self.cache_bits) as u16)
+                }
+                None => Symbol::Literal(self.argb[at]),
+            };
+            (at, symbol)
+        })
+    }
+
+    pub(crate) fn histogram(&self) -> Histogram {
+        let mut h = Histogram::new(self.cache_bits);
+        for (_, symbol) in self.symbols() {
+            h.add(symbol);
+        }
+        h
+    }
+}
+
 /// How many pixels from `i` on equal those `d` back, up to `max`.
 fn match_len(argb: &[u32], i: usize, d: usize, max: usize) -> usize {
     let a = &argb[i - d..i - d + max];
@@ -48,35 +121,50 @@ fn match_len(argb: &[u32], i: usize, d: usize, max: usize) -> usize {
     a.iter().zip(b).take_while(|(x, y)| x == y).count()
 }
 
-/// Length of the match at distance `d` from every position, up to 4096.
-fn runs_at(argb: &[u32], d: usize) -> Vec<u16> {
-    let n = argb.len();
-    let mut runs = vec![0_u16; n];
-    for i in (d..n).rev() {
-        if argb[i] == argb[i - d] {
-            let next = runs.get(i + 1).copied().unwrap_or(0);
-            runs[i] = (next + 1).min(MAX_LENGTH as u16);
-        }
+/// Lengths of the matches at one distance, asked for at ascending positions,
+/// so that they need no memory per pixel.
+struct Runs {
+    distance: usize,
+    /// First mismatch at or after the last position asked for.
+    end: usize,
+}
+
+impl Runs {
+    const fn new(distance: usize) -> Self {
+        Self { distance, end: 0 }
     }
-    runs
+
+    /// Length of the match at `i`, up to 4096.
+    fn at(&mut self, argb: &[u32], i: usize) -> usize {
+        if i < self.distance {
+            return 0;
+        }
+        if self.end <= i {
+            self.end = i;
+            while self.end < argb.len() && argb[self.end] == argb[self.end - self.distance] {
+                self.end += 1;
+            }
+        }
+        (self.end - i).min(MAX_LENGTH)
+    }
 }
 
-/// The longest match at every position (length 0 when none of at least 2),
-/// preferring the cheaper distance code among equally long ones.
-struct Matches {
-    len: Vec<u16>,
-    dist: Vec<u32>,
-}
-
-fn find_matches(argb: &[u32], width: usize, chain: usize, codes: &DistanceCodes) -> Matches {
+/// The longest match at every position, as a copy step (a literal when none
+/// is at least 2 long), preferring the cheaper distance code among equally
+/// long ones.
+fn find_matches(
+    argb: &[u32],
+    width: usize,
+    chain: usize,
+    codes: &DistanceCodes,
+) -> Result<Vec<Step>> {
     let n = argb.len();
-    let mut len = vec![0_u16; n];
-    let mut dist = vec![0_u32; n];
+    let mut matches = alloc::filled(Step::LITERAL, n)?;
     if n < 2 {
-        return Matches { len, dist };
+        return Ok(matches);
     }
     let mut head = vec![u32::MAX; 1 << HASH_BITS];
-    let mut prev = vec![u32::MAX; n];
+    let mut prev = alloc::filled(u32::MAX, n)?;
     let (mut last_len, mut last_dist) = (0_usize, 0_usize);
     for i in 0..n {
         let max = (n - i).min(MAX_LENGTH);
@@ -131,14 +219,13 @@ fn find_matches(argb: &[u32], width: usize, chain: usize, codes: &DistanceCodes)
             head[h] = i as u32;
         }
         if best_len >= 2 {
-            len[i] = best_len as u16;
-            dist[i] = best_dist as u32;
+            matches[i] = Step::copy(best_len, best_dist);
             (last_len, last_dist) = (best_len, best_dist);
         } else {
             (last_len, last_dist) = (0, 0);
         }
     }
-    Matches { len, dist }
+    Ok(matches)
 }
 
 /// Bits of each symbol, from the counts of an earlier parse.
@@ -150,7 +237,7 @@ struct CostModel {
 
 impl CostModel {
     fn new(histogram: &Histogram) -> Self {
-        let alphabets = histogram.counts.each_ref().map(|counts| {
+        let alphabets = histogram.alphabets().map(|counts| {
             let total: u64 = counts.iter().map(|&c| u64::from(c)).sum();
             if total == 0 {
                 return vec![0.0; counts.len()];
@@ -187,6 +274,19 @@ impl CostModel {
         self.alphabets[0][NUM_LITERAL + NUM_LENGTH + index]
     }
 
+    /// The cheaper way to code the pixel `argb`, which the cache holds if
+    /// `hit`, and its bits.
+    fn single(&self, argb: u32, hit: bool, cache_bits: u8) -> (Step, f32) {
+        let literal = self.literal(argb);
+        if hit {
+            let cached = self.cache(cache_index(argb, cache_bits));
+            if cached < literal {
+                return (Step::CACHED, cached);
+            }
+        }
+        (Step::LITERAL, literal)
+    }
+
     fn length(&self, len: usize) -> f32 {
         self.lengths[len]
     }
@@ -198,101 +298,80 @@ impl CostModel {
     }
 }
 
-/// The cache index of every pixel found in a cache of `bits` bits, filled
-/// with every pixel before it, as the decoder fills it.
-fn cache_hits(argb: &[u32], bits: u8) -> Vec<u16> {
-    const MISS: u16 = u16::MAX;
-    if bits == 0 {
-        return vec![MISS; argb.len()];
-    }
-    let mut cache = vec![0_u32; cache_size(bits)];
-    argb.iter()
-        .map(|&p| {
-            let index = cache_index(p, bits);
-            let hit = cache[index] == p;
-            cache[index] = p;
-            if hit { index as u16 } else { MISS }
-        })
-        .collect()
-}
+/// Which pixels a cache of `bits` bits holds when they come, filled with
+/// every pixel before them, as the decoder fills it: one bit per pixel, none
+/// without a cache.
+struct CacheHits(Vec<u64>);
 
-/// Symbols with every literal that the cache holds written as a cache hit.
-fn with_cache(symbols: &[Symbol], argb: &[u32], hits: &[u16]) -> Vec<Symbol> {
-    let mut pos = 0;
-    symbols
-        .iter()
-        .map(|&s| {
-            let out = match s {
-                Symbol::Literal(_) if hits[pos] != u16::MAX => Symbol::Cache(hits[pos]),
-                Symbol::Cache(_) => Symbol::Literal(argb[pos]),
-                other => other,
-            };
-            pos += s.pixels();
-            out
-        })
-        .collect()
-}
-
-/// Symbols with every cache hit written as the literal it stands for.
-fn without_cache(symbols: &[Symbol], argb: &[u32]) -> Vec<Symbol> {
-    let mut pos = 0;
-    symbols
-        .iter()
-        .map(|&s| {
-            let out = match s {
-                Symbol::Cache(_) => Symbol::Literal(argb[pos]),
-                other => other,
-            };
-            pos += s.pixels();
-            out
-        })
-        .collect()
-}
-
-fn histogram(symbols: &[Symbol], cache_bits: u8) -> Histogram {
-    let mut h = Histogram::new(cache_bits);
-    for &s in symbols {
-        h.add(s);
-    }
-    h
-}
-
-/// A quick greedy parse: the longest match where it is at least `min_len`.
-fn greedy(argb: &[u32], matches: &Matches, codes: &DistanceCodes, min_len: usize) -> Vec<Symbol> {
-    let mut symbols = Vec::new();
-    let mut i = 0;
-    while i < argb.len() {
-        let len = usize::from(matches.len[i]);
-        if len >= min_len {
-            symbols
-                .push(Symbol::Copy { len: len as u16, code: codes.code(matches.dist[i] as usize) });
-            i += len;
-        } else {
-            symbols.push(Symbol::Literal(argb[i]));
-            i += 1;
+impl CacheHits {
+    fn new(argb: &[u32], bits: u8) -> Result<Self> {
+        if bits == 0 {
+            return Ok(Self(Vec::new()));
         }
+        let mut cache = vec![0_u32; cache_size(bits)];
+        let words = argb.chunks(64).map(|chunk| {
+            let mut word = 0;
+            for (i, &p) in chunk.iter().enumerate() {
+                let slot = &mut cache[cache_index(p, bits)];
+                word |= u64::from(*slot == p) << i;
+                *slot = p;
+            }
+            word
+        });
+        Ok(Self(alloc::collected(words)?))
     }
-    symbols
+
+    fn get(&self, i: usize) -> bool {
+        self.0.get(i / 64).is_some_and(|word| (word >> (i % 64)) & 1 != 0)
+    }
 }
 
-/// Symbols for a sub-image: a quick greedy parse.
-pub(crate) fn quick_symbols(argb: &[u32], width: usize) -> Vec<Symbol> {
-    let codes = DistanceCodes::new(width);
-    let matches = find_matches(argb, width, 8, &codes);
-    greedy(argb, &matches, &codes, 3)
-}
-
-/// The cache size whose estimated cost is lowest for `symbols`.
-fn best_cache_bits(symbols: &[Symbol], argb: &[u32], max_bits: u8) -> u8 {
-    let mut best = (histogram(symbols, 0).cost(), 0);
-    for bits in 1..=max_bits {
-        let hits = cache_hits(argb, bits);
-        let cost = histogram(&with_cache(symbols, argb, &hits), bits).cost();
-        if cost < best.0 {
-            best = (cost, bits);
+/// Codes every single pixel that `hits` holds through the cache, the others
+/// as literals.
+fn use_cache(steps: &mut [Step], hits: &CacheHits) {
+    let mut pos = 0;
+    for step in steps {
+        if step.as_copy().is_none() {
+            *step = if hits.get(pos) { Step::CACHED } else { Step::LITERAL };
         }
+        pos += step.pixels();
     }
-    best.1
+}
+
+/// The steps `next` gives from the first pixel to the last. It is asked
+/// twice for each, to allocate no more than they need.
+fn steps_of(
+    n: usize,
+    next: impl Fn(&mut [Runs; 2], usize) -> Step,
+    width: usize,
+) -> Result<Vec<Step>> {
+    let walk = |visit: &mut dyn FnMut(Step)| {
+        let mut runs = [Runs::new(1), Runs::new(width)];
+        let mut i = 0;
+        while i < n {
+            let step = next(&mut runs, i);
+            visit(step);
+            i += step.pixels();
+        }
+    };
+    let mut count = 0;
+    walk(&mut |_| count += 1);
+    let mut steps = alloc::with_capacity(count)?;
+    walk(&mut |step| steps.push(step));
+    Ok(steps)
+}
+
+/// A quick greedy parse: the longest match where it is at least 3.
+fn greedy(matches: &[Step], width: usize) -> Result<Vec<Step>> {
+    let next = |_: &mut [Runs; 2], i: usize| {
+        if matches[i].pixels() >= 3 { matches[i] } else { Step::LITERAL }
+    };
+    steps_of(matches.len(), next, width)
+}
+
+/// Steps for a sub-image: a quick greedy parse.
+pub(crate) fn quick_steps(argb: &[u32], width: usize, codes: &DistanceCodes) -> Result<Vec<Step>> {
+    greedy(&find_matches(argb, width, 8, codes)?, width)
 }
 
 /// Lengths from which a copy's cost changes: every length up to 16, then the
@@ -308,289 +387,271 @@ fn length_steps() -> Vec<u16> {
     steps
 }
 
-/// The cheapest parse under `models` (the one of each pixel given by `group`):
-/// a shortest path over every pixel,
-/// trying a literal (or cache hit) and copies from the longest match, the
-/// pixel to the left and the pixel above.
-fn shortest_path(
-    argb: &[u32],
-    width: usize,
-    matches: &Matches,
-    runs: [&[u16]; 2],
-    hits: &[u16],
-    models: &[CostModel],
-    group: &dyn Fn(usize) -> usize,
-    codes: &DistanceCodes,
-    steps: &[u16],
-) -> Vec<Symbol> {
-    let n = argb.len();
-    let mut cost = vec![f32::INFINITY; n + 1];
-    // How each position is reached: copy length (0 for one pixel) and distance.
-    let mut how = vec![(0_u16, 0_u32); n + 1];
-    cost[0] = 0.0;
-    let dist_costs: Vec<[f32; 2]> =
-        models.iter().map(|m| [m.distance(codes.code(1)), m.distance(codes.code(width))]).collect();
-    for i in 0..n {
-        let g = group(i);
-        let (model, dist_cost) = (&models[g], dist_costs[g]);
-        let base = cost[i];
-        let mut single = model.literal(argb[i]);
-        if hits[i] != u16::MAX {
-            single = single.min(model.cache(usize::from(hits[i])));
-        }
-        if base + single < cost[i + 1] {
-            cost[i + 1] = base + single;
-            how[i + 1] = (0, 0);
-        }
-        let candidates = [
-            (usize::from(matches.len[i]), matches.dist[i] as usize, None),
-            (usize::from(runs[0][i]), 1, Some(dist_cost[0])),
-            (usize::from(runs[1].get(i).copied().unwrap_or(0)), width, Some(dist_cost[1])),
-        ];
-        for (k, &(max, d, known)) in candidates.iter().enumerate() {
-            if max == 0 || d == 0 {
-                continue;
-            }
-            // The longest match may be one of the other two.
-            if k == 0 && (d == 1 || d == width) {
-                continue;
-            }
-            if k == 2 && width == 1 {
-                continue;
-            }
-            let dc = known.unwrap_or_else(|| model.distance(codes.code(d)));
-            let start = base + dc;
-            for &step in steps {
-                let len = usize::from(step).min(max);
-                let c = start + model.length(len);
-                if c < cost[i + len] {
-                    cost[i + len] = c;
-                    how[i + len] = (len as u16, d as u32);
-                }
-                if len == max {
-                    break;
-                }
-            }
-        }
-    }
-    // Walk back from the end.
-    let mut reversed = Vec::new();
-    let mut j = n;
-    while j > 0 {
-        let (len, d) = how[j];
-        if len == 0 {
-            let i = j - 1;
-            let model = &models[group(i)];
-            let literal = model.literal(argb[i]);
-            if hits[i] != u16::MAX && model.cache(usize::from(hits[i])) < literal {
-                reversed.push(Symbol::Cache(hits[i]));
-            } else {
-                reversed.push(Symbol::Literal(argb[i]));
-            }
-            j -= 1;
-        } else {
-            reversed.push(Symbol::Copy { len, code: codes.code(d as usize) });
-            j -= usize::from(len);
-        }
-    }
-    reversed.reverse();
-    reversed
-}
-
 /// A parse of the main image, the color cache size it uses, and its cost
 /// estimated with one group of codes.
 pub(crate) struct Parse {
-    pub(crate) symbols: Vec<Symbol>,
+    pub(crate) steps: Vec<Step>,
     pub(crate) cache_bits: u8,
     cost: f64,
 }
 
-/// A parse that copies only runs of the pixel to the left or above, where at
-/// least 3 long: for images where long-distance copies mislead the cost
-/// model (noise, dithering), as libwebp's RLE parse.
-fn runs_only(argb: &[u32], width: usize, runs: [&[u16]; 2], codes: &DistanceCodes) -> Vec<Symbol> {
-    let mut symbols = Vec::new();
-    let mut i = 0;
-    while i < argb.len() {
-        let (left, up) = (usize::from(runs[0][i]), usize::from(runs[1][i]));
-        let (len, d) = if up > left && width < argb.len() { (up, width) } else { (left, 1) };
-        if len >= 3 {
-            symbols.push(Symbol::Copy { len: len as u16, code: codes.code(d) });
-            i += len;
-        } else {
-            symbols.push(Symbol::Literal(argb[i]));
-            i += 1;
-        }
-    }
-    symbols
-}
-
-/// What parsing an image needs, found once: the pixels, matches, runs and
-/// distance codes.
+/// What parsing an image needs, found once: the pixels, matches and distance
+/// codes.
 pub(crate) struct Parser {
     argb: Vec<u32>,
     width: usize,
     rounds: usize,
     codes: DistanceCodes,
-    matches: Matches,
-    runs_left: Vec<u16>,
-    runs_up: Vec<u16>,
-    steps: Vec<u16>,
+    matches: Vec<Step>,
+    lengths: Vec<u16>,
 }
 
 impl Parser {
-    pub(crate) fn new(argb: Vec<u32>, width: usize, effort: Effort) -> Self {
+    pub(crate) fn new(argb: Vec<u32>, width: usize, effort: Effort) -> Result<Self> {
         let codes = DistanceCodes::new(width);
         let (chain, rounds) = match effort {
             Effort::Fast => (16, 0),
             Effort::Max => (512, 3),
             _ => (128, 2),
         };
-        let matches = find_matches(&argb, width, chain, &codes);
-        let (runs_left, runs_up) = if rounds == 0 {
-            (Vec::new(), Vec::new())
-        } else {
-            let up = if width < argb.len() { runs_at(&argb, width) } else { vec![0; argb.len()] };
-            (runs_at(&argb, 1), up)
-        };
-        Self { argb, width, rounds, codes, matches, runs_left, runs_up, steps: length_steps() }
-    }
-
-    /// The pixels being parsed.
-    pub(crate) fn pixels(&self) -> &[u32] {
-        &self.argb
+        let matches = find_matches(&argb, width, chain, &codes)?;
+        Ok(Self { argb, width, rounds, codes, matches, lengths: length_steps() })
     }
 
     pub(crate) const fn width(&self) -> usize {
         self.width
     }
 
-    fn shortest_path(
-        &self,
-        hits: &[u16],
-        models: &[CostModel],
-        group: &dyn Fn(usize) -> usize,
-    ) -> Vec<Symbol> {
-        shortest_path(
-            &self.argb,
-            self.width,
-            &self.matches,
-            [&self.runs_left, &self.runs_up],
-            hits,
-            models,
-            group,
-            &self.codes,
-            &self.steps,
-        )
+    pub(crate) fn height(&self) -> usize {
+        self.argb.len() / self.width
     }
 
-    /// Rounds of shortest paths from `start`, each under the costs of the
+    /// The image as `steps` code it.
+    fn coding<'a>(&'a self, steps: &'a [Step], cache_bits: u8) -> Coding<'a> {
+        Coding { argb: &self.argb, width: self.width, codes: &self.codes, steps, cache_bits }
+    }
+
+    /// The image as `parse` codes it.
+    pub(crate) fn coded_by<'a>(&'a self, parse: &'a Parse) -> Coding<'a> {
+        self.coding(&parse.steps, parse.cache_bits)
+    }
+
+    /// The cache size whose estimated cost is lowest for `steps`.
+    fn best_cache_bits(&self, steps: &[Step]) -> u8 {
+        let sizes: Vec<u8> = (0..=MAX_CACHE_BITS).collect();
+        let costs = crate::parallel::map(&sizes, |&bits| {
+            let mut cache = vec![0_u32; cache_size(bits)];
+            let mut h = Histogram::new(bits);
+            for (at, symbol) in self.coding(steps, 0).symbols() {
+                let (mut symbol, mut pixels) = (symbol, 1);
+                if let Symbol::Copy { len, .. } = symbol {
+                    pixels = usize::from(len);
+                }
+                if bits > 0 {
+                    for &p in &self.argb[at..at + pixels] {
+                        let index = cache_index(p, bits);
+                        if cache[index] == p && matches!(symbol, Symbol::Literal(_)) {
+                            symbol = Symbol::Cache(index as u16);
+                        }
+                        cache[index] = p;
+                    }
+                }
+                h.add(symbol);
+            }
+            h.cost()
+        });
+        let mut best = (f64::INFINITY, 0);
+        for (cost, bits) in costs.into_iter().zip(sizes) {
+            if cost < best.0 {
+                best = (cost, bits);
+            }
+        }
+        best.1
+    }
+
+    /// The cheapest parse under `models` (the one of each tile given by
+    /// `meta`, the first without): a shortest path over every pixel, trying
+    /// a literal (or cache hit) and copies from the longest match, the pixel
+    /// to the left and the pixel above.
+    fn shortest_path(
+        &self,
+        hits: &CacheHits,
+        cache_bits: u8,
+        models: &[CostModel],
+        meta: Option<&Meta>,
+    ) -> Result<Vec<Step>> {
+        // A copy reaches at most 4096 ahead, so the costs of the next 8192
+        // positions fit a ring; in 64 bits, as large images add up more bits
+        // than 32-bit floats count exactly.
+        const RING: usize = 2 * MAX_LENGTH;
+        let (argb, width) = (self.argb.as_slice(), self.width);
+        let n = argb.len();
+        let mut cost = vec![f64::INFINITY; RING];
+        cost[0] = 0.0;
+        // How each position is reached: the step that ends there.
+        let mut how = alloc::filled(Step::LITERAL, n + 1)?;
+        let dist_costs: Vec<[f32; 2]> = models
+            .iter()
+            .map(|m| [m.distance(self.codes.code(1)), m.distance(self.codes.code(width))])
+            .collect();
+        let group = |x: usize, y: usize| meta.map_or(0, |meta| meta.group(x, y, width));
+        let mut runs = [Runs::new(1), Runs::new(width)];
+        for i in 0..n {
+            let g = group(i % width, i / width);
+            let (model, dist_cost) = (&models[g], dist_costs[g]);
+            let base = std::mem::replace(&mut cost[i % RING], f64::INFINITY);
+            let (step, bits) = model.single(argb[i], hits.get(i), cache_bits);
+            let next = &mut cost[(i + 1) % RING];
+            if base + f64::from(bits) < *next {
+                *next = base + f64::from(bits);
+                how[i + 1] = step;
+            }
+            // The longest match, unless it is one of the other two.
+            let longest = self.matches[i].as_copy().filter(|&(_, d)| d != 1 && d != width);
+            let left = runs[0].at(argb, i);
+            let up = if width == 1 { 0 } else { runs[1].at(argb, i) };
+            let candidates = [
+                longest.map(|(len, d)| (len, d, model.distance(self.codes.code(d)))),
+                (left > 0).then_some((left, 1, dist_cost[0])),
+                (up > 0).then_some((up, width, dist_cost[1])),
+            ];
+            for (max, d, dist_bits) in candidates.into_iter().flatten() {
+                let start = base + f64::from(dist_bits);
+                for &len in &self.lengths {
+                    let len = usize::from(len).min(max);
+                    let c = start + f64::from(model.length(len));
+                    let slot = &mut cost[(i + len) % RING];
+                    if c < *slot {
+                        *slot = c;
+                        how[i + len] = Step::copy(len, d);
+                    }
+                    if len == max {
+                        break;
+                    }
+                }
+            }
+        }
+        // Walk back from the end, gathering the path at the end of `how`: a
+        // step covers at least one pixel, so writing never overtakes reading.
+        let (mut from, mut to) = (n, n + 1);
+        while from > 0 {
+            let step = how[from];
+            to -= 1;
+            how[to] = step;
+            from -= step.pixels();
+        }
+        let len = n + 1 - to;
+        if len < n / 2 {
+            return alloc::copied(&how[to..]);
+        }
+        how.copy_within(to.., 0);
+        how.truncate(len);
+        Ok(how)
+    }
+
+    /// Rounds of shortest paths from `steps`, each under the costs of the
     /// previous round's symbols, with a cache of `cache_bits`.
-    fn improve(&self, start: &[Symbol], cache_bits: u8) -> Parse {
-        let hits = cache_hits(&self.argb, cache_bits);
-        let mut symbols = with_cache(start, &self.argb, &hits);
-        let mut cost = histogram(&symbols, cache_bits).cost();
+    fn improve(&self, mut steps: Vec<Step>, cache_bits: u8) -> Result<Parse> {
+        let hits = CacheHits::new(&self.argb, cache_bits)?;
+        use_cache(&mut steps, &hits);
+        let mut histogram = self.coding(&steps, cache_bits).histogram();
+        let mut cost = histogram.cost();
         for _ in 0..self.rounds {
-            let model = CostModel::new(&histogram(&symbols, cache_bits));
-            let next = self.shortest_path(&hits, &[model], &|_| 0);
-            let next_cost = histogram(&next, cache_bits).cost();
+            let model = CostModel::new(&histogram);
+            let next = self.shortest_path(&hits, cache_bits, &[model], None)?;
+            histogram = self.coding(&next, cache_bits).histogram();
+            let next_cost = histogram.cost();
             if next_cost >= cost {
                 break;
             }
             cost = next_cost;
-            symbols = next;
+            steps = next;
         }
-        Parse { symbols, cache_bits, cost }
+        Ok(Parse { steps, cache_bits, cost })
     }
 
     /// The parse of the main image: from a greedy parse, with the cache size
     /// that suits it, then rounds of shortest paths.
-    pub(crate) fn parse(&self) -> Parse {
-        let greedy_symbols = greedy(&self.argb, &self.matches, &self.codes, 3);
-        let cache_bits = best_cache_bits(&greedy_symbols, &self.argb, MAX_CACHE_BITS);
-        if self.rounds == 0 {
-            let hits = cache_hits(&self.argb, cache_bits);
-            let symbols = with_cache(&greedy_symbols, &self.argb, &hits);
-            return Parse { symbols, cache_bits, cost: 0.0 };
-        }
-        self.improve(&greedy_symbols, cache_bits)
+    pub(crate) fn parse(&self) -> Result<Parse> {
+        let steps = greedy(&self.matches, self.width)?;
+        let cache_bits = self.best_cache_bits(&steps);
+        self.improve(steps, cache_bits)
     }
 
-    /// More parses worth coding after `first`: rounds started from runs only
-    /// instead (where long-distance copies mislead the cost model: noise,
-    /// dithering) when estimated cheaper, and the cheaper of the two without
-    /// a color cache, since the estimate sees one group of codes and with
-    /// codes per tile the cache gains less.
-    pub(crate) fn more(&self, first: &Parse) -> Vec<Parse> {
+    /// A parse started from runs only (where long-distance copies mislead
+    /// the cost model: noise, dithering), when estimated cheaper than `first`.
+    pub(crate) fn reparse_runs(&self, first: &Parse) -> Result<Option<Parse>> {
         if self.rounds == 0 {
-            return Vec::new();
+            return Ok(None);
         }
-        let runs = [self.runs_left.as_slice(), self.runs_up.as_slice()];
-        let seed = runs_only(&self.argb, self.width, runs, &self.codes);
-        let from_runs = self.improve(&seed, best_cache_bits(&seed, &self.argb, MAX_CACHE_BITS));
-        let use_runs = from_runs.cost < first.cost;
-        let cheaper = if use_runs { &from_runs } else { first };
-        let without = (cheaper.cache_bits > 0)
-            .then(|| self.improve(&without_cache(&cheaper.symbols, &self.argb), 0));
-        let mut out = Vec::new();
-        if use_runs {
-            out.push(from_runs);
+        let steps = self.runs_only()?;
+        let cache_bits = self.best_cache_bits(&steps);
+        let parse = self.improve(steps, cache_bits)?;
+        Ok((parse.cost < first.cost).then_some(parse))
+    }
+
+    /// `parse` again without a color cache, if it has one: the estimate sees
+    /// one group of codes, and with codes per tile the cache gains less.
+    pub(crate) fn without_cache(&self, parse: &Parse) -> Result<Option<Parse>> {
+        if self.rounds == 0 || parse.cache_bits == 0 {
+            return Ok(None);
         }
-        out.extend(without);
-        out
+        self.improve(alloc::copied(&parse.steps)?, 0).map(Some)
+    }
+
+    /// A parse that copies only runs of the pixel to the left or above,
+    /// where at least 3 long, as libwebp's RLE parse.
+    fn runs_only(&self) -> Result<Vec<Step>> {
+        let next = |runs: &mut [Runs; 2], i: usize| {
+            let (left, up) = (runs[0].at(&self.argb, i), runs[1].at(&self.argb, i));
+            let (len, d) = if up > left { (up, self.width) } else { (left, 1) };
+            if len >= 3 { Step::copy(len, d) } else { Step::LITERAL }
+        };
+        steps_of(self.argb.len(), next, self.width)
     }
 
     /// `parse` again under the costs of each tile's group of codes in
     /// `meta`: literals get cheaper where the codes fit them, so fewer short
     /// copies pay.
-    pub(crate) fn reparse(&self, parse: &Parse, meta: &Meta) -> Option<Parse> {
+    pub(crate) fn reparse(&self, parse: &Parse, meta: &Meta) -> Result<Option<Parse>> {
         if self.rounds == 0 {
-            return None;
+            return Ok(None);
         }
-        let tiles_w = self.width.div_ceil(1 << meta.bits);
-        let group = |i: usize| {
-            let (x, y) = (i % self.width, i / self.width);
-            usize::from(meta.tiles[(y >> meta.bits) * tiles_w + (x >> meta.bits)])
-        };
-        let groups = usize::from(meta.tiles.iter().copied().max().unwrap_or(0)) + 1;
-        let mut histograms = vec![Histogram::new(parse.cache_bits); groups];
-        let mut pos = 0;
-        for &s in &parse.symbols {
-            histograms[group(pos)].add(s);
-            pos += s.pixels();
-        }
+        let histograms = self.coded_by(parse).group_histograms(meta);
         let models: Vec<CostModel> = histograms.iter().map(CostModel::new).collect();
-        let hits = cache_hits(&self.argb, parse.cache_bits);
-        let symbols = self.shortest_path(&hits, &models, &group);
-        Some(Parse { symbols, cache_bits: parse.cache_bits, cost: parse.cost })
+        let hits = CacheHits::new(&self.argb, parse.cache_bits)?;
+        let steps = self.shortest_path(&hits, parse.cache_bits, &models, Some(meta))?;
+        Ok(Some(Parse { steps, cache_bits: parse.cache_bits, cost: parse.cost }))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Parser, cache_hits};
-    use crate::lossless::codes::{DistanceCodes, Symbol};
+    use super::{CacheHits, Coding, CostModel, Parser, Runs, Step};
+    use crate::lossless::codes::{DistanceCodes, Histogram, Symbol};
+    use crate::tests::noise;
     use rupamotion_image_core::Effort;
 
     /// Expands symbols back into pixels, as a decoder would.
-    pub(crate) fn expand(symbols: &[Symbol], width: usize, cache_bits: u8) -> Vec<u32> {
+    fn expand(coding: &Coding<'_>) -> Vec<u32> {
         let mut out: Vec<u32> = Vec::new();
-        let mut cache = vec![0_u32; if cache_bits == 0 { 0 } else { 1 << cache_bits }];
-        for &s in symbols {
-            let start = out.len();
+        let bits = coding.cache_bits;
+        let mut cache = vec![0_u32; if bits == 0 { 0 } else { 1 << bits }];
+        for (start, s) in coding.symbols() {
+            assert_eq!(start, out.len());
             match s {
                 Symbol::Literal(p) => out.push(p),
                 Symbol::Cache(i) => out.push(cache[usize::from(i)]),
                 Symbol::Copy { len, code } => {
-                    let d = DistanceCodes::distance(width, code);
+                    let d = DistanceCodes::distance(coding.width, code);
                     for _ in 0..len {
                         out.push(out[out.len() - d]);
                     }
                 }
             }
-            if cache_bits > 0 {
+            if bits > 0 {
                 for &p in &out[start..] {
-                    cache[super::cache_index(p, cache_bits)] = p;
+                    cache[super::cache_index(p, bits)] = p;
                 }
             }
         }
@@ -613,13 +674,72 @@ mod tests {
             })
             .collect();
         for effort in [Effort::Fast, Effort::Default, Effort::Max] {
-            let parser = Parser::new(pixels.clone(), width, effort);
-            let first = parser.parse();
-            let more = parser.more(&first);
-            for parsed in std::iter::once(&first).chain(&more) {
-                assert_eq!(expand(&parsed.symbols, width, parsed.cache_bits), pixels, "{effort:?}");
+            let parser = Parser::new(pixels.clone(), width, effort).unwrap();
+            let first = parser.parse().unwrap();
+            assert_eq!(expand(&parser.coded_by(&first)), pixels, "{effort:?}");
+            let more =
+                [parser.reparse_runs(&first).unwrap(), parser.without_cache(&first).unwrap()];
+            for parse in more.iter().flatten() {
+                assert_eq!(expand(&parser.coded_by(parse)), pixels, "{effort:?}");
             }
         }
-        assert_eq!(cache_hits(&[0, 5, 0], 3)[0], cache_hits(&[0], 3)[0]);
+    }
+
+    #[test]
+    fn steps_hold_the_longest_copies() {
+        for (len, distance) in [(1, 1), (4096, super::WINDOW), (2, 16_384)] {
+            assert_eq!(Step::copy(len, distance).as_copy(), Some((len, distance)));
+        }
+        assert_eq!(Step::LITERAL.as_copy(), None);
+        assert_eq!((Step::CACHED.as_copy(), Step::CACHED.pixels()), (None, 1));
+    }
+
+    #[test]
+    fn runs_match_a_search_at_every_position() {
+        let pixels: Vec<u32> = (0..5000).map(|i| u32::from(i % 700 < 3)).collect();
+        for distance in [1, 7, 700] {
+            let mut runs = Runs::new(distance);
+            for i in 0..pixels.len() {
+                let expected = if i < distance {
+                    0
+                } else {
+                    super::match_len(&pixels, i, distance, (pixels.len() - i).min(4096))
+                };
+                assert_eq!(runs.at(&pixels, i), expected, "{distance} {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn costs_stay_exact_in_large_images() {
+        // Two megabytes of literals, then pixels where choices differ by
+        // single bits: 32-bit floats cannot tell them apart there.
+        let head: Vec<u32> = noise(560_000, 3).collect();
+        let tail: Vec<u32> =
+            noise(3000, 4).zip(0_u32..).map(|(n, i)| i / 3 % 5 + n % 2 * 0x0101).collect();
+        let path = |argb: Vec<u32>| {
+            let parser = Parser::new(argb, 500, Effort::Default).unwrap();
+            let mut histogram = Histogram::new(0);
+            for &n in &head[..50_000] {
+                histogram.add(Symbol::Literal(n));
+                histogram.add(Symbol::Copy { len: (n % 40 + 1) as u16, code: n % 3000 + 1 });
+            }
+            let hits = CacheHits::new(&[], 0).unwrap();
+            let models = [CostModel::new(&histogram)];
+            parser.shortest_path(&hits, 0, &models, None).unwrap()
+        };
+        let alone = path(tail.clone());
+        let after = path([head.clone(), tail].concat());
+        // A copy may start within the first pixels only without the head.
+        let same = |steps: &[Step]| steps[steps.len() - alone.len() / 2..].to_vec();
+        assert_eq!(same(&after), same(&alone));
+    }
+
+    #[test]
+    fn cache_hits_are_seen_as_the_decoder_sees_them() {
+        // An empty cache holds zeros.
+        let hits = CacheHits::new(&[0, 5, 0, 5, 5], 3).unwrap();
+        assert_eq!([0, 1, 4].map(|i| hits.get(i)), [true, false, true]);
+        assert!(!CacheHits::new(&[0, 5], 0).unwrap().get(0));
     }
 }

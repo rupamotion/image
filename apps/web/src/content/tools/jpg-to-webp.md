@@ -11,7 +11,7 @@ faq:
   - q: What about Lossless?
     a: Lossless keeps every decoded pixel, which makes the WebP much larger than the JPG. It only makes sense when an exact copy matters more than size.
   - q: Is camera data kept?
-    a: No. Exif data, which can include where a photo was taken, is not carried over.
+    a: No. Exif data, which can include where a photo was taken, is not carried over, and neither is the video of a Motion Photo. The color profile is kept, so colors look the same.
 ---
 
 ## How it works
@@ -30,4 +30,4 @@ The photo is decoded on your device and encoded by a WebP encoder written for th
 
 ## When to keep the JPG
 
-If you only want a smaller JPG, for an upload form that does not accept WebP for example, use the [JPEG Compressor](/compress-jpeg/) instead: it can even make a JPG smaller without changing a single pixel.
+If you only want a smaller JPG, for an upload form that does not accept WebP for example, use the [JPEG Compressor](/image/compress-jpeg/) instead: it can even make a JPG smaller without changing a single pixel.

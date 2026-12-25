@@ -2,6 +2,7 @@
 name = "rupamotion-image-gif"
 description = "GIF encoder and decoder for Rupamotion Image."
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

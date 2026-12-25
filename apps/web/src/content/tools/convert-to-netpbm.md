@@ -28,7 +28,7 @@ The family has four members. PBM stores black and white bitmaps, PGM stores gray
 
 ## When to use it
 
-Convert to Netpbm when a tool, a course or a script you are writing expects PGM, PPM or PAM input, or when you want pixels in a form you can read without any image library. For the web or for sharing, use [PNG](/compress-png/) instead, which keeps the same pixels in a far smaller file.
+Convert to Netpbm when a tool, a course or a script you are writing expects PGM, PPM or PAM input, or when you want pixels in a form you can read without any image library. For the web or for sharing, use [PNG](/image/compress-png/) instead, which keeps the same pixels in a far smaller file.
 
 ## What you get
 

@@ -37,6 +37,16 @@ const WASM_MODULES: &[(&str, &[Format])] = &[
 
 /// Gzipped budget for each WASM module. Raising it needs a reason in the pull request.
 const WASM_BUDGET_GZIP: u64 = 500 * 1024;
+/// What wasm-opt may use: the features rustc enables for wasm32 by default.
+/// `--all-features` would also use proposals that engines cannot load yet.
+const WASM_FEATURES: [&str; 6] = [
+    "--enable-bulk-memory",
+    "--enable-multivalue",
+    "--enable-mutable-globals",
+    "--enable-nontrapping-float-to-int",
+    "--enable-reference-types",
+    "--enable-sign-ext",
+];
 /// Release CLI binary budget.
 const CLI_BUDGET: u64 = 3 * 1024 * 1024;
 
@@ -192,20 +202,57 @@ fn wasm(dev: bool) -> Result {
         .into());
     }
 
-    let out_dir = root.join("npm/image/wasm");
-    if out_dir.exists() {
-        fs::remove_dir_all(&out_dir)?;
-    }
-    fs::create_dir_all(&out_dir)?;
+    // Built elsewhere first: the package keeps its old modules until all the
+    // new ones are ready, also when a build fails.
+    let target_dir = target_dir()?;
+    let staging = target_dir.join("npm-wasm");
+    recreate_dir(&staging)?;
     for (name, _) in WASM_MODULES {
-        wasm_module(name, dev, &out_dir)?;
+        wasm_module(name, dev, &target_dir, &staging)?;
     }
-    write_format_list(&out_dir)
+    write_format_list(&staging)?;
+
+    let out_dir = root.join("npm/image/wasm");
+    recreate_dir(&out_dir)?;
+    for entry in fs::read_dir(&staging)? {
+        let entry = entry?;
+        fs::copy(entry.path(), out_dir.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+fn recreate_dir(dir: &Path) -> Result {
+    if dir.exists() {
+        fs::remove_dir_all(dir)?;
+    }
+    Ok(fs::create_dir_all(dir)?)
+}
+
+/// Where Cargo puts what it builds: `target`, unless `CARGO_TARGET_DIR` or a
+/// Cargo configuration file says otherwise.
+fn target_dir() -> Result<PathBuf> {
+    let output = Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(root())
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+        .into());
+    }
+    let metadata: Value = serde_json::from_slice(&output.stdout)?;
+    metadata
+        .get("target_directory")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| "cargo metadata has no target_directory".into())
 }
 
 /// Builds the module with Cargo feature `name` into `out_dir/<name>.js` and
 /// `out_dir/<name>_bg.wasm`.
-fn wasm_module(name: &str, dev: bool, out_dir: &Path) -> Result {
+fn wasm_module(name: &str, dev: bool, target_dir: &Path, out_dir: &Path) -> Result {
     let profile = if dev { "dev" } else { "wasm" };
     cmd(
         "cargo",
@@ -224,30 +271,39 @@ fn wasm_module(name: &str, dev: bool, out_dir: &Path) -> Result {
     )?;
 
     let profile_dir = if dev { "debug" } else { "wasm" };
-    let input = root()
-        .join("target/wasm32-unknown-unknown")
+    let input = target_dir
+        .join("wasm32-unknown-unknown")
         .join(profile_dir)
         .join("rupamotion_image_wasm.wasm");
     let input_str = input.to_string_lossy().into_owned();
     let out_str = out_dir.to_string_lossy().into_owned();
-    let mut bindgen = vec!["--target", "web", "--out-name", name, "--out-dir", &out_str];
+    let mut bindgen = vec![
+        "--target",
+        "no-modules",
+        "--no-typescript",
+        "--omit-default-module-path",
+        "--out-name",
+        name,
+        "--out-dir",
+        &out_str,
+    ];
     if dev {
         bindgen.push("--debug");
     }
     bindgen.push(&input_str);
     cmd("wasm-bindgen", &bindgen)?;
-    // The npm package has its own entry points and .gitignore.
-    fs::remove_file(out_dir.join(".gitignore")).ok();
+    let glue = out_dir.join(format!("{name}.js"));
+    fs::write(&glue, module_factory(&fs::read_to_string(&glue)?)?)?;
 
     let module = out_dir.join(format!("{name}_bg.wasm"));
     if dev {
         // Debug builds skip wasm-opt to keep iteration fast.
     } else if cmd_output("wasm-opt", &["--version"]).is_some() {
         let module_str = module.to_string_lossy().into_owned();
-        cmd(
-            "wasm-opt",
-            &["-O3", "--all-features", "--strip-debug", &module_str, "-o", &module_str],
-        )?;
+        let mut args = vec!["-O3", "--strip-debug"];
+        args.extend(WASM_FEATURES);
+        args.extend([module_str.as_str(), "-o", module_str.as_str()]);
+        cmd("wasm-opt", &args)?;
     } else {
         eprintln!("xtask: wasm-opt not found, skipping. Install binaryen for a smaller module.");
     }
@@ -255,6 +311,22 @@ fn wasm_module(name: &str, dev: bool, out_dir: &Path) -> Result {
     let raw = fs::metadata(&module)?.len();
     println!("wasm {name}: {} ({} gzip)", human(raw), human(gzip_len(&module)?));
     Ok(())
+}
+
+/// Turns the script from `wasm-bindgen --target no-modules` into an ES module
+/// that exports `create`. The script is one function call whose variables hold
+/// the instance; as a function, each call makes an independent instance that
+/// can be thrown away. The output for `--target web` has one for good.
+fn module_factory(script: &str) -> Result<String> {
+    let body = script
+        .trim()
+        .strip_prefix("let wasm_bindgen = (function(exports) {")
+        .filter(|body| body.ends_with("})({ __proto__: null });"))
+        .ok_or("wasm-bindgen changed its no-modules output; update module_factory in xtask")?;
+    Ok(format!(
+        "/** Makes a new instance: call it with the module to start it, then use its members. */\n\
+         export const create = () => (function(exports) {{{body}\n"
+    ))
 }
 
 /// Writes `formats.js`: every known format with what the package can do with
@@ -266,7 +338,7 @@ fn write_format_list(out_dir: &Path) -> Result {
     };
     let mut formats = Vec::new();
     let mut modules = Map::new();
-    for format in Format::ALL {
+    for &format in Format::ALL {
         let supported = can_decode(format) || can_encode(format);
         match module_of(format) {
             Some(name) => {
@@ -334,7 +406,7 @@ fn size() -> Result {
     }
 
     let exe = if cfg!(windows) { "rupa-image.exe" } else { "rupa-image" };
-    let cli = root.join("target/release").join(exe);
+    let cli = target_dir()?.join("release").join(exe);
     if cli.exists() {
         let len = fs::metadata(&cli)?.len();
         println!("cli:                {:>10} / {}", human(len), human(CLI_BUDGET));
@@ -415,6 +487,17 @@ fn check_versions() -> Result {
         ));
     }
 
+    // Generated and not in Git, so it may be missing, or left from an older build.
+    if let Ok(formats) = fs::read_to_string(root.join("npm/image/wasm/formats.js")) {
+        let built = built_version(&formats);
+        if built != Some(version.as_str()) {
+            problems.push(format!(
+                "npm/image/wasm was built from version {built:?}, Cargo.toml has {version}; \
+                 run `cargo xtask wasm`"
+            ));
+        }
+    }
+
     let shim = fs::read_to_string(root.join("npm/image/bin/rupa-image.cjs"))?;
     for target in TARGETS {
         if !shim.contains(&format!("\"{}\"", target.suffix)) {
@@ -431,6 +514,12 @@ fn check_versions() -> Result {
     } else {
         Err(problems.join("\n").into())
     }
+}
+
+/// The version in a `formats.js` that [`write_format_list`] wrote.
+fn built_version(formats: &str) -> Option<&str> {
+    let line = formats.lines().find_map(|line| line.strip_prefix("export const VERSION = \""))?;
+    line.strip_suffix("\";")
 }
 
 fn bump_version(new: &str) -> Result {
@@ -497,7 +586,7 @@ fn npm_platform(triple: &str, binary: &Path, dir: &Path) -> Result {
         "repository": { "type": "git", "url": "git+https://github.com/rupamotion/image.git", "directory": "npm/image" },
         "os": [target.os],
         "cpu": [target.cpu],
-        "files": ["bin/"],
+        "files": ["bin/", "LICENSE"],
         "preferUnplugged": true,
     });
     if let (Some(libc), Value::Object(map)) = (target.libc, &mut package) {
@@ -514,8 +603,21 @@ fn npm_platform(triple: &str, binary: &Path, dir: &Path) -> Result {
             target.cpu
         ),
     )?;
-    println!("{} -> {}", target.package_name(), dir.display());
+    fs::copy(root().join("LICENSE"), dir.join("LICENSE"))?;
+    println!("{}: npm publish {} --access public", target.package_name(), npm_path(dir));
     Ok(())
+}
+
+/// `dir` as npm needs it: without a leading `./`, `out/x` means the GitHub
+/// repository `x` of the user `out`.
+fn npm_path(dir: &Path) -> String {
+    let path = dir.to_string_lossy();
+    let path = if cfg!(windows) { path.replace('\\', "/") } else { path.into_owned() };
+    if dir.is_absolute() || path.starts_with("./") || path.starts_with("../") {
+        path
+    } else {
+        format!("./{path}")
+    }
 }
 
 fn npm_prepare() -> Result {
@@ -528,5 +630,36 @@ fn npm_prepare() -> Result {
     map.insert("optionalDependencies".into(), Value::Object(deps));
     write_json(&package_json, map)?;
     println!("{NPM_PACKAGE} {version}: added {} platform packages", TARGETS.len());
+    println!("publish those first, then: npm publish ./npm/image --access public");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{built_version, module_factory, npm_path};
+    use std::path::Path;
+
+    #[test]
+    fn npm_paths_never_look_like_a_repository() {
+        assert_eq!(npm_path(Path::new("out/linux")), "./out/linux");
+        assert_eq!(npm_path(Path::new("./out")), "./out");
+        assert_eq!(npm_path(Path::new("../out")), "../out");
+        let absolute = std::env::temp_dir();
+        assert!(!npm_path(&absolute).starts_with('.'));
+    }
+
+    #[test]
+    fn reads_the_version_the_modules_were_built_from() {
+        let formats = "export const MODULES = {};\n\nexport const VERSION = \"1.2.3\";\n";
+        assert_eq!(built_version(formats), Some("1.2.3"));
+        assert_eq!(built_version(""), None);
+    }
+
+    #[test]
+    fn wraps_only_the_script_it_knows() {
+        let script = "let wasm_bindgen = (function(exports) {\n    x;\n})({ __proto__: null });\n";
+        let module = module_factory(script).unwrap();
+        assert!(module.contains("export const create = () => (function(exports) {\n    x;\n})("));
+        assert!(module_factory("export function init() {}").is_err());
+    }
 }

@@ -3,17 +3,20 @@
 // unset for a build made without SITE. A stale build fails, since the pages
 // are compared with the Markdown copy.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { tools } from "../src/data/tools.ts";
+import { BASE, href } from "../src/lib/base.ts";
+import { headersFor } from "./cloudflare.ts";
 
 const dist = new URL("../dist/", import.meta.url);
+const root = new URL(`.${BASE}/`, dist);
 const skip = !existsSync(dist) && "dist/ does not exist; run the build first";
 const site = process.env.SITE ? new URL(process.env.SITE).href.replace(/\/$/, "") : undefined;
 const SOURCE = "https://github.com/rupamotion/image";
 
 function page(path: string): string {
-  return readFileSync(new URL(`.${path}index.html`, dist), "utf8");
+  return readFileSync(new URL(`.${path}index.html`, root), "utf8");
 }
 
 function decode(text: string): string {
@@ -77,14 +80,14 @@ for (const t of tools) {
     const card = /<meta name="twitter:card" content="([^"]*)"/.exec(html)?.[1];
     assert.equal(card, ogImage ? "summary_large_image" : "summary", "twitter:card");
     if (site) {
-      assert.equal(canonical?.[1], `${site}${t.path}`, "canonical");
-      assert.equal(ogImage?.[1], `${site}/og/${t.family}.png`, "og:image");
+      assert.equal(canonical?.[1], `${site}${href(t.path)}`, "canonical");
+      assert.equal(ogImage?.[1], `${site}${BASE}/og/${t.family}.png`, "og:image");
       if (t.slug !== "index") {
         assert.ok(crumbs, "BreadcrumbList");
         const items = crumbs["itemListElement"] as { item: string }[];
         assert.deepEqual(
           items.map((i) => i.item),
-          [`${site}/`, `${site}${t.path}`],
+          [`${site}${href("/")}`, `${site}${href(t.path)}`],
         );
       }
     } else {
@@ -95,8 +98,45 @@ for (const t of tools) {
   });
 }
 
+const docs = readdirSync(new URL("../src/content/docs/", import.meta.url))
+  .filter((f) => f.endsWith(".md"))
+  .map((f) => f.slice(0, -3));
+
+for (const id of docs) {
+  test(`built docs page ${id}`, { skip }, () => {
+    const path = id === "index" ? "/docs/" : `/docs/${id}/`;
+    const html = page(path);
+    assert.equal(html.match(/<h1[\s>]/g)?.length, 1, "exactly one <h1>");
+    // The CSP blocks inline styles, which a syntax highlighter could add.
+    assert.ok(!html.includes(' style="'), "no style attribute");
+    assert.ok(graph(html).some((n) => n["@type"] === "TechArticle"));
+    const canonical = /<link rel="canonical" href="([^"]*)"/.exec(html)?.[1];
+    assert.equal(canonical, site && `${site}${href(path)}`, "canonical");
+  });
+}
+
+test("every internal link and anchor leads somewhere", { skip }, () => {
+  const files = ["404.html", ...tools.map((t) => `.${t.path}index.html`)];
+  for (const id of docs) files.push(id === "index" ? "docs/index.html" : `docs/${id}/index.html`);
+  for (const file of files) {
+    const from = new URL(file, root);
+    const html = readFileSync(from, "utf8");
+    for (const [, link] of html.matchAll(/(?:src|href)="([/#][^"]*)"/g)) {
+      const [path, anchor] = decode(link!).split("#");
+      assert.ok(!path || path.startsWith(`${BASE}/`), `${file}: ${link} is outside ${BASE}`);
+      const target = path
+        ? new URL(`.${path}${path.endsWith("/") ? "index.html" : ""}`, dist)
+        : from;
+      assert.ok(existsSync(target), `${file}: ${link} does not exist`);
+      if (anchor) {
+        assert.ok(readFileSync(target, "utf8").includes(`id="${anchor}"`), `${file}: ${link}`);
+      }
+    }
+  }
+});
+
 test("the 404 page is not indexed", { skip }, () => {
-  const html = readFileSync(new URL("404.html", dist), "utf8");
+  const html = readFileSync(new URL("404.html", root), "utf8");
   assert.ok(html.includes('<meta name="robots" content="noindex">'));
   assert.equal(html.match(/<h1[\s>]/g)?.length, 1, "exactly one <h1>");
   assert.ok(!html.includes(' style="'), "no style attribute");
@@ -104,13 +144,41 @@ test("the 404 page is not indexed", { skip }, () => {
 
 test("the old converter address redirects home", { skip }, () => {
   const redirects = readFileSync(new URL("_redirects", dist), "utf8");
-  assert.ok(redirects.includes("/convert/ / 301"));
+  assert.ok(redirects.includes(`${BASE}/convert/ ${BASE}/ 301`));
 });
 
 test("an Open Graph image per family, 1200 by 630", { skip }, () => {
   for (const family of new Set(tools.map((t) => t.family))) {
-    const png = readFileSync(new URL(`og/${family}.png`, dist));
+    const png = readFileSync(new URL(`og/${family}.png`, root));
     assert.equal(png.toString("latin1", 12, 16), "IHDR", `${family}.png is a PNG`);
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630], family);
   }
+});
+
+const built = (name: RegExp) =>
+  readdirSync(new URL("_astro/", root)).filter((file) => name.test(file));
+
+test("the workers may load only this site's code and WebAssembly", { skip }, () => {
+  const rules = readFileSync(new URL("_headers", dist), "utf8");
+  const workers = built(/^(convert|zip)-worker.*\.js$/);
+  assert.equal(workers.length, 2, "one file per worker");
+  for (const worker of workers) {
+    const headers = headersFor(rules, `${BASE}/_astro/${worker}`);
+    // A comma separates policies, and the browser enforces each of them.
+    const policies = headers.get("content-security-policy")!.split(/,\s*/);
+    const strict = policies.find((policy) => policy.startsWith("default-src"));
+    assert.deepEqual(strict?.split(/;\s*/), [
+      "default-src 'none'",
+      "script-src 'self' 'wasm-unsafe-eval'",
+      "connect-src 'self'",
+    ]);
+    assert.ok(headers.get("cache-control")?.includes("immutable"));
+  }
+  const onPage = headersFor(rules, `${BASE}/compress-png/`);
+  assert.equal(onPage.get("content-security-policy"), "frame-ancestors 'none'");
+});
+
+test("each WebAssembly module is built once", { skip }, () => {
+  const names = built(/\.wasm$/).map((file) => file.split("_bg")[0]);
+  assert.deepEqual(names.toSorted(), ["basic", "jpeg", "png", "webp"]);
 });

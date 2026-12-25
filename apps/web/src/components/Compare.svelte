@@ -75,6 +75,12 @@ function measure(event: Event) {
   fit();
 }
 
+/** An image the browser cannot decode would otherwise leave an empty stage. */
+function undecodable(side: string) {
+  views = null;
+  failure = `this browser cannot show the ${side}`;
+}
+
 /** The whole image in view, never enlarged past its own size. */
 function fit() {
   if (image.width === 0 || view.width === 0) return;
@@ -219,6 +225,7 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
             draggable="false"
             class:pixels={scale > 1}
             onload={measure}
+            onerror={() => undecodable("original")}
             style:width={`${image.width}px`}
             style:transform
           />
@@ -229,6 +236,7 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
             alt={`Output of ${title}`}
             draggable="false"
             class:pixels={scale > 1}
+            onerror={() => undecodable("output")}
             style:width={`${image.width}px`}
             style:transform
           />
@@ -248,11 +256,16 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
             onkeydown={slideKeys}
           ></div>
         </div>
-      {:else if failure}
-        <p class="message"><span class="error">Could not show the preview: {failure}</span></p>
-      {:else}
-        <p class="message"><span>Preparing preview…</span></p>
       {/if}
+      <!-- Always here, so that screen readers announce what appears in it. The
+           page's own status region is silent while this dialog is open. -->
+      <div role="status">
+        {#if failure}
+          <p class="message"><span class="error">Could not show the preview: {failure}</span></p>
+        {:else if !views}
+          <p class="message"><span>Preparing preview…</span></p>
+        {/if}
+      </div>
     </div>
   </div>
 </dialog>

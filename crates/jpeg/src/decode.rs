@@ -1,19 +1,22 @@
 //! JPEG decoding through the well-tested `zune-jpeg` crate, with the Exif
 //! orientation applied, so that the pixels are upright as viewers show them.
 
-use rupamotion_image_core::{Error, Image, LimitKind, Limits, PixelFormat, Result};
+use rupamotion_image_core::{Error, Image, LimitKind, Limits, PixelFormat, Result, icc};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::errors::DecodeErrors;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use crate::markers::{Metadata, read_metadata};
+use crate::markers::Layout;
 
-/// A decoded JPEG with the metadata the encoder may carry over.
+/// A decoded JPEG with what encoding it again must know about the source.
 pub(crate) struct Decoded {
     pub(crate) image: Image,
-    pub(crate) metadata: Metadata,
+    /// The Exif orientation that was applied.
+    pub(crate) orientation: u16,
+    /// Whether the file stores four components, CMYK or YCCK.
+    pub(crate) four_components: bool,
 }
 
 fn map_error(error: &DecodeErrors) -> Error {
@@ -26,18 +29,20 @@ fn map_error(error: &DecodeErrors) -> Error {
 }
 
 /// Decodes a JPEG into gray or RGB at 8 bits, upright: an Exif orientation
-/// other than 1 turns or mirrors the pixels.
+/// other than 1 turns or mirrors the pixels. The image carries the file's
+/// color profile if it is valid and describes the decoded samples; CMYK
+/// becomes RGB, so its profile is left out.
 ///
 /// # Errors
 ///
-/// Fails on invalid or truncated data, unsupported variants (12-bit,
-/// arithmetic coding), or dimensions beyond `limits`.
+/// Fails on invalid or truncated data, unsupported variants
+/// (such as 12-bit samples), or dimensions beyond `limits`.
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<Image> {
     read(bytes, limits).map(|decoded| decoded.image)
 }
 
 pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
-    let metadata = read_metadata(bytes);
+    let layout = Layout::read_header(bytes);
     let max = |limit: u32| usize::try_from(limit).unwrap_or(usize::MAX);
     let mut options = DecoderOptions::default()
         .set_max_width(max(limits.max_width))
@@ -57,15 +62,20 @@ pub(crate) fn read(bytes: &[u8], limits: &Limits) -> Result<Decoded> {
     options = options.jpeg_set_out_colorspace(colorspace);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     let pixels = decoder.decode().map_err(|e| map_error(&e))?;
-    let image = Image::from_raw(width, height, format, pixels, limits)?;
-    let image = upright(&image, metadata.orientation(), limits)?;
-    Ok(Decoded { image, metadata })
+    let mut image = Image::from_raw(width, height, format, pixels, limits)?;
+    let four_components = info.components == 4;
+    if !four_components && let Some(profile) = layout.icc() {
+        image.set_color_profile(icc::matching(&profile, gray)?);
+    }
+    let orientation = layout.orientation();
+    let image = upright(image, orientation, limits)?;
+    Ok(Decoded { image, orientation, four_components })
 }
 
 /// `image` turned and mirrored as Exif orientation `orientation` asks.
-pub(crate) fn upright(image: &Image, orientation: u16, limits: &Limits) -> Result<Image> {
+fn upright(image: Image, orientation: u16, limits: &Limits) -> Result<Image> {
     if !(2..=8).contains(&orientation) {
-        return Ok(image.clone());
+        return Ok(image);
     }
     let (width, height) = (image.width(), image.height());
     let transposed = orientation >= 5;
@@ -94,6 +104,7 @@ pub(crate) fn upright(image: &Image, orientation: u16, limits: &Limits) -> Resul
             dst.copy_from_slice(pixel);
         }
     }
+    out.set_color_profile(image.color_profile().map(<[u8]>::to_vec));
     Ok(out)
 }
 
@@ -111,7 +122,7 @@ mod tests {
         // 3×2 gray, values 0..6 row by row:  0 1 2 / 3 4 5
         let image = Image::from_raw(3, 2, PixelFormat::Gray8, (0..6).collect(), &Limits::default())
             .unwrap();
-        let shown = |o| upright(&image, o, &Limits::default()).unwrap();
+        let shown = |o| upright(image.clone(), o, &Limits::default()).unwrap();
         assert_eq!(shown(1).data(), &[0, 1, 2, 3, 4, 5]);
         assert_eq!(shown(2).data(), &[2, 1, 0, 5, 4, 3]);
         assert_eq!(shown(3).data(), &[5, 4, 3, 2, 1, 0]);

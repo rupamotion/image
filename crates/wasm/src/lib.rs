@@ -9,8 +9,9 @@
 //! [`decode_raw`] in one, [`encode_raw`] in the other.
 
 use rupamotion_image::{
-    Effort, EncodeOptions, Format, Image, Limits, OptimizeOptions, PixelFormat, can_decode,
-    can_encode, can_optimize, decode_as, detect_format, encode_with, optimize as optimize_bytes,
+    ConvertOptions, Effort, EncodeOptions, Error, Format, Image, Limits, OptimizeOptions,
+    PixelFormat, can_decode, can_encode, convert_with, decode_as, detect_format, encode_with,
+    optimize as optimize_bytes,
 };
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -50,13 +51,25 @@ fn check_quality(quality: Option<u8>) -> Result<Option<u8>, JsError> {
     }
 }
 
-fn js_error(error: &rupamotion_image::Error) -> JsError {
+/// Largest width × height read unless the caller sets another limit. Lower
+/// than [`Limits::DEFAULT`]: a WebAssembly module has at most 4 GiB of memory,
+/// and writing PNG or lossless WebP takes up to 50 bytes per pixel.
+const MAX_PIXELS: u32 = 70_000_000;
+
+fn limits(max_pixels: Option<u32>) -> Limits {
+    let mut limits = Limits::default();
+    limits.max_pixels = max_pixels.unwrap_or(MAX_PIXELS).into();
+    limits
+}
+
+fn js_error(error: &Error) -> JsError {
     JsError::new(&error.to_string())
 }
 
 /// Converts an encoded image to the format `to`. The source format is detected,
 /// or taken from `from` when given (needed for TGA, which has no signature).
-/// Converting a format to itself optimizes it where supported.
+/// Converting a format to itself optimizes it where supported. Images of more
+/// than `max_pixels` pixels are refused.
 ///
 /// # Errors
 ///
@@ -69,6 +82,7 @@ pub fn convert(
     from: Option<String>,
     effort: Option<String>,
     quality: Option<u8>,
+    max_pixels: Option<u32>,
 ) -> Result<Vec<u8>, JsError> {
     let to = parse_format(to)?;
     let quality = check_quality(quality)?;
@@ -86,23 +100,16 @@ pub fn convert(
     if !can_encode(to) {
         return Err(JsError::new(&format!("writing {} is not supported yet", to.name())));
     }
-    if from == to && can_optimize(to) {
-        let mut options = OptimizeOptions::default();
-        options.effort = effort;
-        options.quality = quality;
-        return optimize_bytes(bytes, &options, &Limits::default()).map_err(|e| js_error(&e));
-    }
-    let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;
-    let mut options = EncodeOptions::default();
-    options.effort = effort;
+    let mut options = ConvertOptions::default().with_from(from).with_effort(effort);
     options.quality = quality;
-    encode_with(&image, to, &options).map_err(|e| js_error(&e))
+    convert_with(bytes, to, &options, &limits(max_pixels)).map_err(|e| js_error(&e))
 }
 
 /// Makes a file smaller: without changing a single pixel, or with `quality`
 /// (0 to 100) in lossy mode, which reduces PNG to at most 256 colors when the
-/// result stays that good, and encodes JPEG and WebP again. Returns the input unchanged when it cannot be made
-/// smaller.
+/// result stays that good, and encodes JPEG and WebP again. Returns the input
+/// unchanged when it cannot be made smaller. Images of more than `max_pixels`
+/// pixels are refused.
 ///
 /// # Errors
 ///
@@ -114,13 +121,14 @@ pub fn optimize(
     effort: Option<String>,
     keep_metadata: Option<bool>,
     quality: Option<u8>,
+    max_pixels: Option<u32>,
 ) -> Result<Vec<u8>, JsError> {
-    let mut options = OptimizeOptions::default();
-    options.effort = parse_effort(effort.as_deref())?;
-    options.keep_metadata = keep_metadata.unwrap_or(false);
+    let mut options = OptimizeOptions::default()
+        .with_effort(parse_effort(effort.as_deref())?)
+        .with_keep_metadata(keep_metadata.unwrap_or(false));
     options.quality = check_quality(quality)?;
-    optimize_bytes(bytes, &options, &Limits::default()).map_err(|error| match error {
-        rupamotion_image::Error::UnsupportedFormat => {
+    optimize_bytes(bytes, &options, &limits(max_pixels)).map_err(|error| match error {
+        Error::UnsupportedFormat => {
             let name = detect_format(bytes).map_or("this format", Format::name);
             JsError::new(&format!("optimizing {name} is not supported yet; PNG, JPEG and WebP are"))
         }
@@ -128,10 +136,15 @@ pub fn optimize(
     })
 }
 
-/// Raw pixels passed between modules: `RPX1`, width and height (u32, little
-/// endian), a pixel format code, three zero bytes, then the pixels row by row.
-const RAW_MAGIC: [u8; 4] = *b"RPX1";
-const RAW_HEADER: usize = 16;
+/// Raw pixels passed between modules: the pixels row by row, the ICC color
+/// profile if there is one, then a trailer: `RPX2`, width, height and profile
+/// length (u32, little endian), a pixel format code and three zero bytes. The
+/// trailer comes last so that neither side has to copy the pixels to add or
+/// remove it.
+const RAW_MAGIC: [u8; 4] = *b"RPX2";
+const RAW_TRAILER: usize = 20;
+/// Longest color profile accepted, as in the decoders.
+const MAX_PROFILE: usize = 16 << 20;
 /// Pixel formats by their code in raw pixels.
 const PIXEL_FORMATS: [PixelFormat; 10] = [
     PixelFormat::Gray8,
@@ -146,52 +159,65 @@ const PIXEL_FORMATS: [PixelFormat; 10] = [
     PixelFormat::RgbaF32,
 ];
 
-fn to_raw(image: &Image) -> Result<Vec<u8>, JsError> {
+fn to_raw(image: Image) -> Result<Vec<u8>, JsError> {
+    let out_of_memory = |_| js_error(&Error::OutOfMemory);
     let code = PIXEL_FORMATS
         .iter()
         .position(|&format| format == image.pixel_format())
         .and_then(|code| u8::try_from(code).ok())
         .ok_or_else(|| JsError::new("unsupported pixel format"))?;
-    let mut raw = Vec::new();
-    raw.try_reserve_exact(RAW_HEADER.saturating_add(image.data().len()))
-        .map_err(|_| JsError::new("out of memory"))?;
-    raw.extend_from_slice(&RAW_MAGIC);
-    raw.extend_from_slice(&image.width().to_le_bytes());
-    raw.extend_from_slice(&image.height().to_le_bytes());
-    raw.extend_from_slice(&[code, 0, 0, 0]);
-    raw.extend_from_slice(image.data());
+    let (width, height) = (image.width(), image.height());
+
+    let source = image.color_profile().filter(|p| p.len() <= MAX_PROFILE).unwrap_or_default();
+    let mut tail = Vec::new();
+    tail.try_reserve_exact(source.len().saturating_add(RAW_TRAILER)).map_err(out_of_memory)?;
+    tail.extend_from_slice(source);
+    let profile_len = u32::try_from(source.len()).unwrap_or_default();
+    tail.extend_from_slice(&RAW_MAGIC);
+    for field in [width, height, profile_len] {
+        tail.extend_from_slice(&field.to_le_bytes());
+    }
+    tail.extend_from_slice(&[code, 0, 0, 0]);
+
+    let mut raw = image.into_raw();
+    raw.try_reserve_exact(tail.len()).map_err(out_of_memory)?;
+    raw.append(&mut tail);
     Ok(raw)
 }
 
-fn from_raw(raw: &[u8]) -> Result<Image, JsError> {
-    let invalid = || JsError::new("invalid raw pixels");
-    let (header, pixels) = raw.split_at_checked(RAW_HEADER).ok_or_else(invalid)?;
-    let field =
-        |at: usize| -> Option<[u8; 4]> { header.get(at..at.checked_add(4)?)?.try_into().ok() };
-    if field(0) != Some(RAW_MAGIC) {
-        return Err(invalid());
+/// The image in `raw`, or `None` when it is not what [`to_raw`] makes.
+fn from_raw(mut raw: Vec<u8>) -> Option<Image> {
+    let trailer: [u8; RAW_TRAILER] = *raw.last_chunk()?;
+    let field = |at: usize| -> Option<u32> {
+        trailer.get(at..)?.first_chunk().copied().map(u32::from_le_bytes)
+    };
+    if !trailer.starts_with(&RAW_MAGIC) {
+        return None;
     }
-    let width = field(4).map(u32::from_le_bytes).ok_or_else(invalid)?;
-    let height = field(8).map(u32::from_le_bytes).ok_or_else(invalid)?;
-    let format = header
-        .get(12)
-        .and_then(|&code| PIXEL_FORMATS.get(usize::from(code)))
-        .copied()
-        .ok_or_else(invalid)?;
-    Image::from_raw(width, height, format, pixels.to_vec(), &Limits::default())
-        .map_err(|e| js_error(&e))
+    let (width, height) = (field(4)?, field(8)?);
+    let profile_len = usize::try_from(field(12)?).ok().filter(|&len| len <= MAX_PROFILE)?;
+    let format = PIXEL_FORMATS.get(usize::from(*trailer.get(16)?)).copied()?;
+
+    raw.truncate(raw.len().checked_sub(RAW_TRAILER)?);
+    let profile = raw.split_off(raw.len().checked_sub(profile_len)?);
+    // The pixels exist already, so there is nothing left to limit. This also
+    // checks that their length is right.
+    let mut image = Image::from_raw(width, height, format, raw, &Limits::UNLIMITED).ok()?;
+    image.set_color_profile(Some(profile).filter(|p| !p.is_empty()));
+    Some(image)
 }
 
-/// Decodes an image of format `from` into raw pixels, for another module to encode.
+/// Decodes an image of format `from` into raw pixels, for another module to
+/// encode. Images of more than `max_pixels` pixels are refused.
 ///
 /// # Errors
 ///
 /// Throws when this module cannot read `from` or the image is damaged.
 #[wasm_bindgen(js_name = decodeRaw)]
-pub fn decode_raw(bytes: &[u8], from: &str) -> Result<Vec<u8>, JsError> {
+pub fn decode_raw(bytes: &[u8], from: &str, max_pixels: Option<u32>) -> Result<Vec<u8>, JsError> {
     let from = parse_format(from)?;
-    let image = decode_as(bytes, from, &Limits::default()).map_err(|e| js_error(&e))?;
-    to_raw(&image)
+    let image = decode_as(bytes, from, &limits(max_pixels)).map_err(|e| js_error(&e))?;
+    to_raw(image)
 }
 
 /// Encodes raw pixels from [`decode_raw`] as format `to`.
@@ -202,22 +228,22 @@ pub fn decode_raw(bytes: &[u8], from: &str) -> Result<Vec<u8>, JsError> {
 #[wasm_bindgen(js_name = encodeRaw)]
 #[allow(clippy::needless_pass_by_value, reason = "wasm-bindgen passes owned strings")]
 pub fn encode_raw(
-    raw: &[u8],
+    raw: Vec<u8>,
     to: &str,
     effort: Option<String>,
     quality: Option<u8>,
 ) -> Result<Vec<u8>, JsError> {
     let to = parse_format(to)?;
-    let mut options = EncodeOptions::default();
-    options.effort = parse_effort(effort.as_deref())?;
+    let mut options = EncodeOptions::default().with_effort(parse_effort(effort.as_deref())?);
     options.quality = check_quality(quality)?;
-    encode_with(&from_raw(raw)?, to, &options).map_err(|e| js_error(&e))
+    let image = from_raw(raw).ok_or_else(|| JsError::new("invalid raw pixels"))?;
+    encode_with(&image, to, &options).map_err(|e| js_error(&e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{PIXEL_FORMATS, from_raw, to_raw};
-    use rupamotion_image::{Image, Limits};
+    use rupamotion_image::{Image, Limits, PixelFormat};
 
     #[test]
     fn raw_pixels_round_trip_in_every_format() {
@@ -225,8 +251,27 @@ mod tests {
             let len = usize::from(format.bytes_per_pixel()) * 6;
             let data: Vec<u8> = (0..len).map(|i| u8::try_from(i * 7 % 256).unwrap()).collect();
             let image = Image::from_raw(3, 2, format, data, &Limits::default()).unwrap();
-            let raw = to_raw(&image).ok().unwrap();
-            assert_eq!(from_raw(&raw).ok().unwrap(), image, "{format:?}");
+            let raw = to_raw(image.clone()).ok().unwrap();
+            assert_eq!(from_raw(raw), Some(image), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn raw_pixels_carry_the_color_profile_and_check_lengths() {
+        let mut image =
+            Image::from_raw(1, 2, PixelFormat::Rgb8, vec![7; 6], &Limits::default()).unwrap();
+        image.set_color_profile(Some(vec![9; 300]));
+        let raw = to_raw(image.clone()).ok().unwrap();
+        assert_eq!(from_raw(raw.clone()), Some(image));
+
+        let profile_len = raw.len() - 8;
+        for wrong in [0, 299, 301, 306, 307, u32::MAX] {
+            let mut raw = raw.clone();
+            raw[profile_len..profile_len + 4].copy_from_slice(&wrong.to_le_bytes());
+            assert_eq!(from_raw(raw), None, "{wrong}");
+        }
+        for len in 0..raw.len() {
+            assert_eq!(from_raw(raw[..len].to_vec()), None, "cut to {len}");
         }
     }
 }
