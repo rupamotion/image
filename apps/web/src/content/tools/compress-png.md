@@ -9,7 +9,7 @@ faq:
   - q: Can a PNG get bigger?
     a: No. If the optimizer cannot make a file smaller, you get the original back unchanged.
   - q: Does it remove metadata?
-    a: Text, time and Exif chunks are removed. The color profile, gamma and resolution are kept, so colors look the same as before.
+    a: Yes. Text, time and Exif data are removed. The color profile, gamma, resolution and orientation are kept, so the image looks the same as before. If the image data cannot be made smaller, it stays as it is and only the metadata is removed.
   - q: Which effort should I pick?
     a: Default suits almost every image. Fast searches less and finishes sooner, which helps with a large batch. Max searches hardest and takes the longest, for the last few bytes.
   - q: Should I use 256 colors instead?
@@ -34,7 +34,7 @@ This optimizer estimates the layouts that keep every pixel, drops those that fal
 
 The Lossless mode is the safe choice for logos, diagrams, screenshots you will annotate, and anything you will edit again. Nothing about the image changes except its size.
 
-The 256 colors mode reduces the image to at most 256 colors where you are unlikely to notice, often reaching about a third of the size. It suits photos and screenshots that are only shown on a website. Read more on the [Lossy PNG](/lossy-png/) page.
+The 256 colors mode reduces the image to at most 256 colors where you are unlikely to notice, often reaching about a third of the size. It suits photos and screenshots that are only shown on a website. Read more on the [Lossy PNG](/image/lossy-png/) page.
 
 ## Effort
 
@@ -42,4 +42,4 @@ Fast searches less and finishes sooner, which helps when you have many files. De
 
 ## Other images
 
-Drop a JPG, BMP, QOI, TGA or Netpbm file and it becomes a PNG. In the Lossless mode every pixel is kept, but a photo can come out larger as PNG than it was as JPG, because PNG keeps every pixel exactly. For photos, the [JPEG Compressor](/compress-jpeg/) usually gives a much smaller file.
+Drop a JPG, BMP, QOI, TGA or Netpbm file and it becomes a PNG. In the Lossless mode every pixel is kept, but a photo can come out larger as PNG than it was as JPG, because PNG keeps every pixel exactly. For photos, the [JPEG Compressor](/image/compress-jpeg/) usually gives a much smaller file.

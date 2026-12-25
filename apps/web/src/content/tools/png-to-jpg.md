@@ -24,10 +24,10 @@ faq:
 
 PNG keeps every pixel exactly, which is perfect for graphics but costly for photos. A photo saved as PNG, for example a camera picture exported from an editor or a screenshot of a video, can be many times larger than it needs to be. JPEG is made for that kind of image: it discards fine detail you hardly see and keeps the file small, which matters for websites, email attachments and upload forms with size limits.
 
-For screenshots of text, logos, icons and diagrams, the opposite is true. Sharp edges and flat colors are where JPEG shows blocky artifacts, and PNG often compresses them better anyway. For those images, keep the PNG and use the [PNG Compressor](/compress-png/), or [Lossy PNG](/lossy-png/) for a much smaller file that keeps sharp edges and transparency.
+For screenshots of text, logos, icons and diagrams, the opposite is true. Sharp edges and flat colors are where JPEG shows blocky artifacts, and PNG often compresses them better anyway. For those images, keep the PNG and use the [PNG Compressor](/image/compress-png/), or [Lossy PNG](/image/lossy-png/) for a much smaller file that keeps sharp edges and transparency.
 
 ## What you get
 
-Your PNG goes through the same in-house encoder as the [JPEG Compressor](/compress-jpeg/), at the quality you choose.
+Your PNG goes through the same in-house encoder as the [JPEG Compressor](/image/compress-jpeg/), at the quality you choose.
 
-Leaving PNG means giving a few things up. Transparent and partly transparent areas are blended over white, so a logo on a transparent background ends up in a white box. A 16-bit PNG is rounded to 8 bits per channel, the most JPEG stores. And the exact pixels are gone for good: if you might edit the image again, keep the PNG as well. A gray PNG stays gray and is stored with a single channel, which keeps the JPEG smaller.
+Leaving PNG means giving a few things up. Transparent and partly transparent areas are blended over white, so a logo on a transparent background ends up in a white box. A 16-bit PNG is rounded to 8 bits per channel, the most JPEG stores. Text and other metadata are not carried over, but the color profile is, so colors look the same. And the exact pixels are gone for good: if you might edit the image again, keep the PNG as well. A gray PNG stays gray and is stored with a single channel, which keeps the JPEG smaller.

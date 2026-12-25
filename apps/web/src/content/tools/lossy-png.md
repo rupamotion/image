@@ -32,4 +32,4 @@ The hard part is choosing the colors. The palette is picked where your eyes are 
 
 The quality slider sets how close the result must stay to the original. At 80 the difference is hard to see. Lower values give smaller files, at the risk of banding in gradients. Higher values keep more detail, and more images stay lossless because 256 colors cannot reach them.
 
-Lossy PNG works best for photos, screenshots and illustrations shown on the web. Keep the lossless [PNG Compressor](/compress-png/) for images you will edit again, and for pixel art and diagrams that must stay exact. For photos with no transparency, a [JPEG](/compress-jpeg/) is often smaller still.
+Lossy PNG works best for photos, screenshots and illustrations shown on the web. Keep the lossless [PNG Compressor](/image/compress-png/) for images you will edit again, and for pixel art and diagrams that must stay exact. For photos with no transparency, a [JPEG](/image/compress-jpeg/) is often smaller still.

@@ -18,4 +18,19 @@ const tools = defineCollection({
   }),
 });
 
-export const collections = { tools };
+/** The documentation, one Markdown file per page; `index` is `/docs/`. */
+const docs = defineCollection({
+  loader: glob({ pattern: "*.md", base: "./src/content/docs" }),
+  schema: z.object({
+    /** Short name, for the page list. */
+    name: z.string(),
+    title: z.string().max(59),
+    description: z.string().max(159),
+    h1: z.string(),
+    lead: z.string(),
+    /** Place in the page list, from 1. */
+    order: z.number().int(),
+  }),
+});
+
+export const collections = { tools, docs };

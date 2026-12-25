@@ -1,10 +1,12 @@
 // Minimal ZIP writer: stored entries only, UTF-8 names, no ZIP64.
 // No Node or DOM imports: runs in the browser bundle and under node --test.
 
-export interface ZipFile {
+export interface BlobFile {
   name: string;
-  data: Uint8Array;
+  blob: Blob;
 }
+
+const TOO_LARGE = "the files are too large for one ZIP, which holds 4 GiB at most";
 
 const TABLE = (() => {
   const t = new Uint32Array(256);
@@ -51,20 +53,45 @@ function dosDateTime(date: Date): { time: number; day: number } {
   };
 }
 
-/** Builds an archive as parts to pass to `new Blob(parts)`. Data arrays are not copied. */
-export function zip(files: ZipFile[], date: Date = new Date()): Uint8Array[] {
-  if (files.length > 0xffff) throw new RangeError("too many files for a ZIP without ZIP64");
+/**
+ * The archive of files that are blobs. They are read one at a time, for their
+ * checksums, and go into the archive as they are, so a large batch is never in
+ * memory at once.
+ */
+export async function zipBlobs(files: BlobFile[], date: Date = new Date()): Promise<Blob> {
+  const entries = files.map(({ name, blob }) => ({ name, size: blob.size, crc: 0 }));
+  // Fails on a batch that does not fit before reading any of it.
+  headers(entries, date);
+  for (const [i, { blob }] of files.entries()) {
+    // One after the other on purpose: reading all at once needs memory for all.
+    // oxlint-disable-next-line no-await-in-loop
+    entries[i]!.crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+  }
+  const { locals, end } = headers(entries, date);
+  const parts = [...files.flatMap((file, i) => [locals[i]!, file.blob]), ...end];
+  return new Blob(parts, { type: "application/zip" });
+}
+
+interface Entry {
+  name: string;
+  size: number;
+  crc: number;
+}
+
+type Header = Uint8Array<ArrayBuffer>;
+
+/** The header before each file's data, and what follows the last file. */
+function headers(entries: Entry[], date: Date): { locals: Header[]; end: Header[] } {
+  if (entries.length > 0xffff) throw new RangeError("too many files for one ZIP");
   const enc = new TextEncoder();
   const { time, day } = dosDateTime(date);
-  const parts: Uint8Array[] = [];
-  const central: Uint8Array[] = [];
+  const locals: Header[] = [];
+  const central: Header[] = [];
   let offset = 0;
 
-  for (const file of files) {
-    const name = enc.encode(file.name);
+  for (const { name: text, size, crc } of entries) {
+    const name = enc.encode(text);
     if (name.length > 0xffff) throw new RangeError("file name too long for a ZIP");
-    const size = file.data.length;
-    const crc = crc32(file.data);
 
     const local = new Uint8Array(30 + name.length);
     const lv = new DataView(local.buffer);
@@ -97,22 +124,22 @@ export function zip(files: ZipFile[], date: Date = new Date()): Uint8Array[] {
     cv.setUint32(42, offset, true);
     cen.set(name, 46);
 
-    parts.push(local, file.data);
+    locals.push(local);
     central.push(cen);
     offset += local.length + size;
-    if (offset > 0xffffffff) throw new RangeError("too large for a ZIP without ZIP64");
+    if (offset > 0xffffffff) throw new RangeError(TOO_LARGE);
   }
 
   const cenSize = central.reduce((n, c) => n + c.length, 0);
-  if (offset + cenSize + 22 > 0xffffffff) throw new RangeError("too large for a ZIP without ZIP64");
+  if (offset + cenSize + 22 > 0xffffffff) throw new RangeError(TOO_LARGE);
 
   const end = new Uint8Array(22);
   const ev = new DataView(end.buffer);
   ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, files.length, true);
-  ev.setUint16(10, files.length, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
   ev.setUint32(12, cenSize, true);
   ev.setUint32(16, offset, true);
 
-  return [...parts, ...central, end];
+  return { locals, end: [...central, end] };
 }

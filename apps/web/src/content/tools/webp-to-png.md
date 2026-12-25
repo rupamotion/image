@@ -7,7 +7,7 @@ faq:
   - q: Why is the PNG larger than my WebP?
     a: A lossy WebP throws detail away to stay small, while a PNG keeps every pixel of what the WebP shows. For photos, the PNG can be several times larger. That is expected.
   - q: Is anything lost?
-    a: No. The PNG shows exactly the pixels the WebP shows, including transparency. Metadata in the WebP is not carried over.
+    a: No. The PNG shows exactly the pixels the WebP shows, including transparency. The color profile is kept; Exif and other metadata are not carried over.
   - q: Can I convert an animated WebP?
     a: Not yet. Animated WebP files are refused rather than flattened to one frame.
   - q: Why convert at all?
@@ -30,4 +30,4 @@ PNG is the safest format for images that must stay exact: screenshots you want t
 
 ## Keeping files small
 
-If you only need a smaller image for the web, there is no need to leave WebP: the [WebP Compressor](/compress-webp/) makes WebP files smaller directly. For photos that must be JPEG, [WebP to JPG](/webp-to-jpg/) gives a much smaller file than a PNG.
+If you only need a smaller image for the web, there is no need to leave WebP: the [WebP Compressor](/image/compress-webp/) makes WebP files smaller directly. For photos that must be JPEG, [WebP to JPG](/image/webp-to-jpg/) gives a much smaller file than a PNG.

@@ -9,7 +9,9 @@ faq:
   - q: Can a JPEG get bigger?
     a: No. If the result would not be smaller than your JPEG, you get the original back.
   - q: Does it remove camera data such as location?
-    a: Yes. Exif data, which can include where a photo was taken, is removed. The color profile is kept so colors look the same, and a photo shot on its side still shows the right way up.
+    a: Yes. Exif data, which can include where a photo was taken, is removed. The color profile is kept so colors look the same, and a photo shot on its side still shows the right way up. If the image data cannot be made smaller, it stays as it is and only the metadata is removed.
+  - q: What happens to the video in a Motion Photo?
+    a: It is removed. Some phones store a short video, or data for HDR screens, after the photo in the same file. Only the photo itself is kept, so keep the original if you want the rest.
   - q: What quality should I use?
     a: 80 suits most photos. Lower values give smaller files with blockier detail. Compare the result with the original before you decide.
   - q: Can I turn a PNG or a screenshot into a JPEG here?
@@ -32,8 +34,8 @@ Use the Smaller mode for photos on a website, in an email or in a document, wher
 
 The Lossless mode keeps every pixel only for JPEG files; any other image still becomes a JPEG at the chosen quality. It keeps the photo's data exactly as it is and rewrites only how it is stored, with Huffman tables made for this photo and progressive scans, as jpegtran does. Savings are typically about 1 to 6 percent, and more for files straight from cameras and simple baseline encoders. Restart markers, which only help a decoder resume after damaged data, are dropped.
 
-The color profile is kept. Exif data is removed, but the orientation is kept, so the photo still shows the right way up. The result is decoded and compared with the original, and if anything differs or the file is not smaller, you get your original back.
+The color profile is kept. Exif data is removed, but the orientation is kept, so the photo still shows the right way up. Anything stored after the photo, such as the video of a Motion Photo, is dropped. The result is decoded and compared with the original, and if anything differs or the file is not smaller, you get your original back.
 
 ## Other images
 
-Drop a PNG, BMP or any other supported image and it becomes a JPEG at the chosen quality. JPEG suits photos. For screenshots, text and graphics with sharp edges, the [PNG Compressor](/compress-png/) usually gives a cleaner and often smaller file.
+Drop a PNG, BMP or any other supported image and it becomes a JPEG at the chosen quality. JPEG suits photos. For screenshots, text and graphics with sharp edges, the [PNG Compressor](/image/compress-png/) usually gives a cleaner and often smaller file.

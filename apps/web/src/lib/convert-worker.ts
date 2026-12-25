@@ -1,57 +1,61 @@
 /// <reference lib="webworker" />
 /**
  * The converter's own thread: WebAssembly encodes run here, so the page stays
- * responsive and its animations keep playing. Jobs run one at a time, in the
- * order they came; a job cancelled before it starts is skipped.
+ * responsive and its animations keep playing. It does one job per message; the
+ * queue and cancelling are the page's part (`converter.ts`).
  */
 import { convert, detectFormat } from "@rupamotion/image";
 import type { Job, Reply } from "./converter";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const queue: Job[] = [];
-const cancelled = new Set<number>();
-let running = false;
+/**
+ * How much of a file detection reads. Signatures end within 32 bytes; AVIF and
+ * HEIF list their brands in a first box that is far smaller than this.
+ */
+const HEAD = 4096;
 
-self.addEventListener("message", (event: MessageEvent<Job | { type: "cancel"; id: number }>) => {
-  const message = event.data;
-  if (message.type === "cancel") {
-    cancelled.add(message.id);
-    return;
-  }
-  queue.push(message);
-  if (!running) next();
-});
-
-/** Runs the next job that was not cancelled, then the one after it. */
-function next() {
-  const job = queue.shift();
-  if (job === undefined) {
-    cancelled.clear();
-    running = false;
-    return;
-  }
-  running = true;
-  if (cancelled.delete(job.id)) {
-    next();
-    return;
-  }
-  // The timeout lets cancel messages that came during the encode arrive first.
-  void work(job).then(() => setTimeout(next, 0));
-}
+self.addEventListener("message", (event: MessageEvent<Job>) => void work(event.data));
 
 async function work(job: Job) {
   try {
     if (job.type === "detect") {
-      const format = await detectFormat(job.bytes);
+      const format = await detectFormat(await read(job.file.slice(0, HEAD)));
       reply({ id: job.id, ok: true, value: format });
     } else {
-      const bytes = await convert(job.bytes, job.to, job.options);
+      const bytes = await convert(await read(job.file), job.to, job.options);
       reply({ id: job.id, ok: true, value: bytes }, [bytes.buffer]);
     }
   } catch (error) {
-    reply({ id: job.id, ok: false, error: error instanceof Error ? error.message : String(error) });
+    const fatal = breaksInstance(error);
+    const message = error instanceof Error ? error.message : String(error);
+    reply({
+      id: job.id,
+      ok: false,
+      // A trap says no more than "unreachable".
+      error: fatal ? "the converter stopped; the image may be too large" : message,
+      fatal,
+    });
   }
+}
+
+async function read(file: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+/**
+ * Whether the error may leave the WebAssembly instance in a broken state: a
+ * trap, or a stack overflow (a RangeError, or Firefox's InternalError). The
+ * package replaces such an instance itself and reports the error as a `cause`;
+ * a new worker also gives its memory back at once.
+ */
+function breaksInstance(error: unknown): boolean {
+  return (
+    (error instanceof Error && error.cause !== undefined && breaksInstance(error.cause)) ||
+    error instanceof WebAssembly.RuntimeError ||
+    error instanceof RangeError ||
+    (error instanceof Error && error.name === "InternalError")
+  );
 }
 
 function reply(message: Reply, transfer: Transferable[] = []) {

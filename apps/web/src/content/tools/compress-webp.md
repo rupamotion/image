@@ -13,7 +13,7 @@ faq:
   - q: Are animated WebP files supported?
     a: Not yet. Animated WebP files are refused rather than flattened to one frame.
   - q: Does it remove camera data such as location?
-    a: Yes. Exif and XMP data are removed. The color profile is kept so colors look the same.
+    a: Yes. Exif and XMP data are removed. The color profile and the orientation are kept, so the image looks the same. If the image data cannot be made smaller, it stays as it is and only the metadata is removed.
 ---
 
 ## How it works
@@ -32,4 +32,4 @@ A lossless WebP is coded again with our own lossless encoder, which tries a pale
 
 ## Other images
 
-Drop a PNG, JPEG or any other supported image and it becomes a WebP: lossy in the Smaller mode, lossless in the Lossless mode. For a page made for that, see [Convert to WebP](/convert-to-webp/).
+Drop a PNG, JPEG or any other supported image and it becomes a WebP: lossy in the Smaller mode, lossless in the Lossless mode. For a page made for that, see [Convert to WebP](/image/convert-to-webp/).

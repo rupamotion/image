@@ -30,4 +30,4 @@ A photo saved as PNG carries much more data than anyone can see. In the Smaller 
 
 ## What you give up
 
-Color profiles, gamma and text in the PNG are not carried over, and a 16-bit PNG becomes 8 bits per channel. If you need to edit the image again later, keep the PNG as well.
+Text and other metadata in the PNG are not carried over, and a 16-bit PNG becomes 8 bits per channel. The color profile is kept, so colors look the same. If you need to edit the image again later, keep the PNG as well.

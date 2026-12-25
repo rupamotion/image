@@ -22,7 +22,7 @@ faq:
 
 ## What you get
 
-The WebP is decoded on your device and encoded by the same in-house JPEG encoder as the [JPEG Compressor](/compress-jpeg/). It uses quantization tables of its own, chooses each block's values for the smallest file at the same visual quality, and builds Huffman tables and progressive scans for each image.
+The WebP is decoded on your device and encoded by the same in-house JPEG encoder as the [JPEG Compressor](/image/compress-jpeg/). It uses quantization tables of its own, chooses each block's values for the smallest file at the same visual quality, and builds Huffman tables and progressive scans for each image. The color profile is kept; Exif and other metadata are not carried over.
 
 ## Which images suit JPEG
 
@@ -30,4 +30,4 @@ JPEG was made for photographs: it keeps the look of a scene while discarding fin
 
 ## Before you convert
 
-A JPG of a lossy WebP is encoded a second time, so it loses a little more detail and is often larger than the WebP it came from. Convert only when you need a JPEG. For screenshots, logos and other graphics, [WebP to PNG](/webp-to-png/) keeps every pixel and the transparency instead.
+A JPG of a lossy WebP is encoded a second time, so it loses a little more detail and is often larger than the WebP it came from. Convert only when you need a JPEG. For screenshots, logos and other graphics, [WebP to PNG](/image/webp-to-png/) keeps every pixel and the transparency instead.

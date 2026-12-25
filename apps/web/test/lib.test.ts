@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tools } from "../src/data/tools.ts";
+import { href } from "../src/lib/base.ts";
 import { change, formatSize, stem, total } from "../src/lib/format.ts";
 import { hint } from "../src/lib/hint.ts";
 import { encodeOptions, keepsOriginal } from "../src/lib/options.ts";
@@ -35,10 +36,10 @@ test("encodeOptions adds no mode for other outputs", () => {
 test("hint suggests the smaller format", () => {
   assert.deepEqual(hint("jpeg", "png", 100, 316), {
     text: "Photos stay smaller as JPEG.",
-    href: "/compress-jpeg/",
+    href: "/image/compress-jpeg/",
     label: "JPEG Compressor",
   });
-  assert.equal(hint("png", "jpeg", 1, 9)?.href, "/compress-png/");
+  assert.equal(hint("png", "jpeg", 1, 9)?.href, "/image/compress-png/");
 });
 
 test("hint is null otherwise", () => {
@@ -49,7 +50,7 @@ test("hint is null otherwise", () => {
 });
 
 test("every hint links to a real tool page", () => {
-  const paths = new Set(tools.map((tool) => tool.path));
+  const paths = new Set(tools.map((tool) => href(tool.path)));
   for (const [source, output] of [
     ["jpeg", "png"],
     ["png", "jpeg"],

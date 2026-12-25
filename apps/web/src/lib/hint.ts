@@ -1,5 +1,6 @@
 import type { Format } from "@rupamotion/image";
 import type { Output } from "../data/tools.ts";
+import { href } from "./base.ts";
 
 export interface Hint {
   text: string;
@@ -18,21 +19,21 @@ export function hint(
   if (source === "jpeg" && output === "png") {
     return {
       text: "Photos stay smaller as JPEG.",
-      href: "/compress-jpeg/",
+      href: href("/compress-jpeg/"),
       label: "JPEG Compressor",
     };
   }
   if (source === "webp" && (output === "png" || output === "jpeg")) {
     return {
       text: "This image stays smaller as WebP.",
-      href: "/compress-webp/",
+      href: href("/compress-webp/"),
       label: "WebP Compressor",
     };
   }
   if (source === "png" && output === "jpeg") {
     return {
       text: "Graphics stay smaller as PNG.",
-      href: "/compress-png/",
+      href: href("/compress-png/"),
       label: "PNG Compressor",
     };
   }

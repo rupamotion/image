@@ -4,17 +4,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { crc32, uniqueNames, zip } from "../src/lib/zip.ts";
+import { crc32, uniqueNames, zipBlobs } from "../src/lib/zip.ts";
 
-const concat = (parts: Uint8Array[]) => {
-  const total = parts.reduce((n, p) => n + p.length, 0);
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
+const archive = async (files: { name: string; data: Uint8Array<ArrayBuffer> }[], date?: Date) => {
+  const blobs = files.map(({ name, data }) => ({ name, blob: new Blob([data]) }));
+  return new Uint8Array(await (await zipBlobs(blobs, date)).arrayBuffer());
 };
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -59,18 +53,36 @@ test("uniqueNames skips names already used", () => {
   assert.deepEqual(uniqueNames(["a.png", "a-2.png", "a.png"]), ["a.png", "a-2.png", "a-3.png"]);
 });
 
-test("empty archive is 22 bytes starting PK\\x05\\x06", () => {
-  const out = concat(zip([]));
+test("empty archive is 22 bytes starting PK\\x05\\x06", async () => {
+  const out = await archive([]);
   assert.equal(out.length, 22);
   assert.deepEqual(Array.from(out.subarray(0, 4)), [0x50, 0x4b, 0x05, 0x06]);
 });
 
-test("zip does not copy data", () => {
-  const data = new Uint8Array([1, 2, 3]);
-  assert.ok(zip([{ name: "a", data }]).includes(data));
+/** A blob that only says how large it is and counts how often it is read. */
+class FakeBlob extends Blob {
+  static reads = 0;
+  #size: number;
+  constructor(size: number) {
+    super();
+    this.#size = size;
+  }
+  override get size() {
+    return this.#size;
+  }
+  override async arrayBuffer() {
+    FakeBlob.reads++;
+    return new ArrayBuffer(0);
+  }
+}
+
+test("a batch over 4 GiB fails before any file is read", async () => {
+  const files = [1, 2, 3].map((n) => ({ name: `${n}.bmp`, blob: new FakeBlob(2 ** 31) }));
+  await assert.rejects(zipBlobs(files), /too large for one ZIP/);
+  assert.equal(FakeBlob.reads, 0);
 });
 
-test("round trip through Python zipfile", (t) => {
+test("round trip through Python zipfile", async (t) => {
   const py = findPython();
   if (!py) {
     t.skip("neither python3 nor python runs");
@@ -86,7 +98,7 @@ test("round trip through Python zipfile", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "zip-test-"));
   try {
     const path = join(dir, "out.zip");
-    writeFileSync(path, concat(zip(files, new Date(2026, 11, 20, 10, 30, 0))));
+    writeFileSync(path, await archive(files, new Date(2026, 11, 20, 10, 30, 0)));
     const r = spawnSync(py, ["-I", "-c", PY, path], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const got = JSON.parse(r.stdout);
@@ -103,12 +115,12 @@ test("round trip through Python zipfile", (t) => {
   }
 });
 
-test("too many entries throws RangeError", () => {
-  const empty = new Uint8Array();
-  const files = Array.from({ length: 65536 }, (_, i) => ({ name: `f${i}`, data: empty }));
-  assert.throws(() => zip(files), RangeError);
+test("too many entries throws RangeError", async () => {
+  const blob = new Blob();
+  const files = Array.from({ length: 65536 }, (_, i) => ({ name: `f${i}`, blob }));
+  await assert.rejects(zipBlobs(files), RangeError);
 });
 
-test("overlong name throws RangeError", () => {
-  assert.throws(() => zip([{ name: "a".repeat(65536), data: new Uint8Array() }]), RangeError);
+test("overlong name throws RangeError", async () => {
+  await assert.rejects(zipBlobs([{ name: "a".repeat(65536), blob: new Blob() }]), RangeError);
 });

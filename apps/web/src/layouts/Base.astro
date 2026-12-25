@@ -1,6 +1,7 @@
 ---
 import "../styles/global.css";
 import { type ToolEntry, tools } from "../data/tools";
+import { href } from "../lib/base";
 
 interface Props {
   /** The whole `<title>`, as written. */
@@ -9,17 +10,20 @@ interface Props {
   /** The tool this page is for: names the structured data and the share image. */
   tool?: ToolEntry;
   faq?: { q: string; a: string }[];
+  /** The docs page this is, by path; docs pages also get a wider column. */
+  doc?: { name: string; path: string };
   noindex?: boolean;
 }
 
-const { title, description, tool, faq = [], noindex = false } = Astro.props;
+const { title, description, tool, faq = [], doc, noindex = false } = Astro.props;
 const siteName = "Rupamotion Image";
 const source = "https://github.com/rupamotion/image";
 
 // Absolute links need the public address (SITE at build time).
 const site = Astro.site;
-const absolute = (path: string) => (site ? new URL(path, site).href : undefined);
-const canonical = tool && !noindex ? absolute(tool.path) : undefined;
+const absolute = (path: string) => (site ? new URL(href(path), site).href : undefined);
+const path = tool?.path ?? doc?.path;
+const canonical = path && !noindex ? absolute(path) : undefined;
 const ogImage = absolute(`/og/${tool?.family ?? "all"}.png`);
 
 const byFamily = (family: ToolEntry["family"]) => tools.filter((t) => t.family === family);
@@ -60,6 +64,14 @@ if (tool && tool.slug !== "index" && canonical) {
     ],
   });
 }
+if (doc) {
+  graph.push({
+    "@type": "TechArticle",
+    headline: doc.name,
+    description,
+    ...(canonical ? { url: canonical } : {}),
+  });
+}
 // "<" is escaped so no text can close the script element.
 const structured =
   graph.length > 0
@@ -76,7 +88,7 @@ const structured =
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light" />
     {noindex && <meta name="robots" content="noindex" />}
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href={href("/favicon.svg")} type="image/svg+xml" />
     {canonical && <link rel="canonical" href={canonical} />}
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={siteName} />
@@ -95,12 +107,12 @@ const structured =
   </head>
   <body>
     <header class="top">
-      <a class="brand" href="/">
+      <a class="brand" href={href("/")}>
         <span class="mark"></span>
         {siteName}
       </a>
-      <nav aria-label="Tools">
-        <a href="/" aria-current={tool?.path === "/" ? "page" : undefined}>
+      <nav aria-label="Main">
+        <a href={href("/")} aria-current={tool?.path === "/" ? "page" : undefined}>
           All tools
         </a>
         <details class="menu">
@@ -109,7 +121,7 @@ const structured =
             <ul>
               {compressors.map((t) => (
                 <li>
-                  <a href={t.path} aria-current={current(t)}>
+                  <a href={href(t.path)} aria-current={current(t)}>
                     {t.name}
                   </a>
                 </li>
@@ -123,7 +135,7 @@ const structured =
             <ul>
               {converters.map((t) => (
                 <li>
-                  <a href={t.path} aria-current={current(t)}>
+                  <a href={href(t.path)} aria-current={current(t)}>
                     {t.name}
                   </a>
                 </li>
@@ -133,7 +145,7 @@ const structured =
             <ul class="pairs">
               {pairs.map((t) => (
                 <li>
-                  <a href={t.path} aria-current={current(t)}>
+                  <a href={href(t.path)} aria-current={current(t)}>
                     {t.name}
                   </a>
                 </li>
@@ -141,23 +153,27 @@ const structured =
             </ul>
           </div>
         </details>
+        <a href={href("/docs/")} aria-current={doc ? "page" : undefined}>
+          Docs
+        </a>
       </nav>
     </header>
-    <main class="col">
+    <main class:list={["col", { wide: doc }]}>
       <slot />
     </main>
     <footer class="col">
       <div class="about">
         <p>
-          Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage: the
-          page is not even allowed to send data anywhere.
+          Everything runs in your browser with WebAssembly. No uploads, no tracking, no storage:
+          your browser blocks this page and its converter from contacting any other site.
         </p>
         <p>
-          Open source under the MIT license: <a href={source}>github.com/rupamotion/image</a>.
+          Open source under the MIT license: <a href={source}>github.com/rupamotion/image</a>. Read
+          the <a href={href("/docs/")}>documentation</a>.
         </p>
       </div>
       <nav class="all" aria-label="Every tool">
-        <a class="every" href="/" aria-current={tool?.path === "/" ? "page" : undefined}>
+        <a class="every" href={href("/")} aria-current={tool?.path === "/" ? "page" : undefined}>
           All tools
         </a>
         {[
@@ -170,7 +186,7 @@ const structured =
             <ul>
               {list.map((t) => (
                 <li>
-                  <a href={t.path} aria-current={current(t)}>
+                  <a href={href(t.path)} aria-current={current(t)}>
                     {t.name}
                   </a>
                 </li>
@@ -261,6 +277,7 @@ const structured =
     color: var(--muted);
     font-weight: 600;
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .top nav > a:hover,
@@ -358,6 +375,10 @@ const structured =
     padding-left: 1.5rem;
   }
 
+  .wide {
+    max-width: 1080px;
+  }
+
   main {
     padding-top: 2.75rem;
     padding-bottom: 1rem;
@@ -423,6 +444,11 @@ const structured =
   @media (max-width: 640px) {
     .top {
       padding-top: 1rem;
+    }
+
+    .top nav {
+      flex-wrap: wrap;
+      column-gap: 1rem;
     }
 
     .panel {

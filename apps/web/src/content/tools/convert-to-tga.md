@@ -28,7 +28,7 @@ Unlike most formats, a TGA file has no signature that says what it is. Programs,
 
 ## When to use it
 
-Convert to TGA when a game engine, 3D tool or video program asks for it, or when a team's pipeline is built around it. For the web, sharing or storage, a [PNG](/compress-png/) keeps the same exact pixels in a smaller file that every browser can show.
+Convert to TGA when a game engine, 3D tool or video program asks for it, or when a team's pipeline is built around it. For the web, sharing or storage, a [PNG](/image/compress-png/) keeps the same exact pixels in a smaller file that every browser can show.
 
 ## What you get
 

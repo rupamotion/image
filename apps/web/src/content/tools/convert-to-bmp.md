@@ -26,7 +26,7 @@ BMP, or bitmap, is the image format that has been part of Windows since its earl
 
 ## When to use it
 
-Convert to BMP when a program asks for it: a legacy editor, a game or tool that only reads bitmaps, or code you are writing that should read pixels without a decoder. For sharing, websites or storage, BMP is the wrong choice. Use the [PNG Compressor](/compress-png/) for exact pixels in a much smaller file, or the [JPEG Compressor](/compress-jpeg/) for photos.
+Convert to BMP when a program asks for it: a legacy editor, a game or tool that only reads bitmaps, or code you are writing that should read pixels without a decoder. For sharing, websites or storage, BMP is the wrong choice. Use the [PNG Compressor](/image/compress-png/) for exact pixels in a much smaller file, or the [JPEG Compressor](/image/compress-jpeg/) for photos.
 
 ## What you get
 

@@ -16,7 +16,7 @@ export interface ToolConfig {
 export interface ToolEntry {
   /** "index" for "/", else the URL segment. */
   slug: string;
-  /** "/" or "/<slug>/". */
+  /** "/" or "/<slug>/", without the site's base path: link to `href(path)`. */
   path: string;
   name: string;
   /** One line for grids and menus. */

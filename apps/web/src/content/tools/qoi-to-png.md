@@ -28,8 +28,8 @@ PNG is lossless too, so moving from QOI to PNG keeps every pixel. It takes a lit
 
 ## What you get
 
-The PNG is written by the same optimizer as the [PNG Compressor](/compress-png/), and checked pixel for pixel before you get it.
+The PNG is written by the same optimizer as the [PNG Compressor](/image/compress-png/), and checked pixel for pixel before you get it.
 
 This is where PNG gains the most over QOI. QOI always stores full RGB or RGBA pixels, even for a gray image or one with a handful of colors. PNG can store such images as gray, or as a palette with 1, 2, 4 or 8 bits per pixel, so sprites, pixel art and interface graphics often shrink the most.
 
-Going the other way is just as easy. [PNG to QOI](/png-to-qoi/) turns the file back into QOI with the same pixels.
+Going the other way is just as easy. [PNG to QOI](/image/png-to-qoi/) turns the file back into QOI with the same pixels.

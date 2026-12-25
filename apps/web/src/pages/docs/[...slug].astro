@@ -1,0 +1,196 @@
+---
+import { getCollection, render } from "astro:content";
+import "../../styles/code.css";
+import Base from "../../layouts/Base.astro";
+import { href } from "../../lib/base";
+
+export async function getStaticPaths() {
+  const docs = await getCollection("docs");
+  return docs.map((entry) => ({
+    params: { slug: entry.id === "index" ? undefined : entry.id },
+    props: { entry },
+  }));
+}
+
+const { entry } = Astro.props;
+const pathOf = (id: string) => (id === "index" ? "/docs/" : `/docs/${id}/`);
+const pages = (await getCollection("docs")).toSorted((a, b) => a.data.order - b.data.order);
+const at = pages.findIndex((p) => p.id === entry.id);
+const previous = pages[at - 1];
+const next = pages[at + 1];
+
+const { name, title, description, h1, lead } = entry.data;
+const { Content, headings } = await render(entry);
+const sections = headings.filter((h) => h.depth === 2);
+const edit = `https://github.com/rupamotion/image/edit/main/apps/web/src/content/docs/${entry.id}.md`;
+---
+
+<Base title={title} description={description} doc={{ name, path: pathOf(entry.id) }}>
+  <div class="docs">
+    <nav class="pages" aria-label="Documentation">
+      <ul>
+        {pages.map((p) => (
+          <li>
+            <a href={href(pathOf(p.id))} aria-current={p.id === entry.id ? "page" : undefined}>
+              {p.data.name}
+            </a>
+            {p.id === entry.id && sections.length > 0 && (
+              <ul class="sections">
+                {sections.map((h) => (
+                  <li>
+                    <a href={`#${h.slug}`}>{h.text}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </nav>
+
+    <article>
+      <h1>{h1}</h1>
+      <p class="lead">{lead}</p>
+      <div class="prose doc">
+        <Content />
+      </div>
+      <p class="edit">
+        <a href={edit}>Edit this page on GitHub</a>
+      </p>
+      <nav class="turn" aria-label="Previous and next page">
+        {previous && (
+          <a href={href(pathOf(previous.id))} rel="prev">
+            <span>Previous</span>
+            {previous.data.name}
+          </a>
+        )}
+        {next && (
+          <a class="next" href={href(pathOf(next.id))} rel="next">
+            <span>Next</span>
+            {next.data.name}
+          </a>
+        )}
+      </nav>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .docs {
+    display: grid;
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+    gap: 3rem;
+    align-items: start;
+  }
+
+  .pages {
+    position: sticky;
+    top: 1.5rem;
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+    font-size: 0.9375rem;
+  }
+
+  .pages ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .pages a {
+    display: block;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .pages a:hover {
+    color: var(--ink);
+  }
+
+  .pages a[aria-current="page"] {
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .pages .sections {
+    margin: 0.25rem 0 0.5rem 0.75rem;
+    border-left: 1px solid var(--line);
+    font-size: 0.875rem;
+  }
+
+  .sections a {
+    padding-block: 0.2rem;
+    font-weight: 400;
+  }
+
+  .lead {
+    margin-bottom: 0;
+    max-width: 60ch;
+  }
+
+  .edit {
+    margin: 3rem 0 1rem;
+    font-size: 0.875rem;
+  }
+
+  .edit a {
+    color: var(--muted);
+  }
+
+  .turn {
+    display: flex;
+    gap: 0.75rem;
+  }
+
+  .turn a {
+    flex: 0 1 50%;
+    padding: 0.75rem 1rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .turn a:hover {
+    border-color: var(--ink);
+  }
+
+  .turn .next {
+    margin-left: auto;
+    text-align: right;
+  }
+
+  .turn span {
+    display: block;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--muted);
+  }
+
+  @media (max-width: 800px) {
+    .docs {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2rem;
+    }
+
+    .pages {
+      position: static;
+      max-height: none;
+    }
+
+    .pages > ul {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+    }
+
+    .pages .sections {
+      display: none;
+    }
+  }
+</style>

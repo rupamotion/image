@@ -1,0 +1,98 @@
+/* Documentation pages: code blocks, inline code and tables. */
+
+.doc {
+  margin-top: 1rem;
+  max-width: none;
+}
+
+.doc > p,
+.doc > ul,
+.doc > ol {
+  max-width: 68ch;
+}
+
+.doc h2,
+.doc h3 {
+  scroll-margin-top: 1.5rem;
+}
+
+.doc h3 {
+  margin: 1.75rem 0 0.25rem;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.doc code {
+  font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 0.875em;
+}
+
+.doc :not(pre) > code {
+  /* Moves whole to the next line, and only breaks when longer than one. */
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.4;
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.doc pre {
+  margin: 1rem 0;
+  padding: 1rem 1.125rem;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.doc table {
+  display: block;
+  overflow-x: auto;
+  margin: 1rem 0;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.doc th,
+.doc td {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc td {
+  color: var(--muted);
+}
+
+.doc td:first-child code {
+  white-space: nowrap;
+}
+
+.token.comment {
+  color: var(--code-comment);
+}
+
+.token.string,
+.token.char,
+.token.attr-value {
+  color: var(--code-string);
+}
+
+.token.keyword,
+.token.boolean,
+.token.tag {
+  color: var(--code-keyword);
+}
+
+.token.function,
+.token.macro,
+.token.number,
+.token.attr-name {
+  color: var(--code-name);
+}
