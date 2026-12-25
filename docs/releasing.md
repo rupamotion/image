@@ -90,7 +90,7 @@ Follow the steps above up to pushing the tag. The workflow builds, tests and pac
    done
    ```
 
-   For a prerelease, add `--tag next`.
+   For a prerelease, add `--tag next`. npm can take several minutes to show a package after it accepts it, so wait before publishing anything again.
 
 2. **Crates.** crates.io limits how many new crates an account may publish in a short time, so a first release of eight can stop partway with a "too many requests" error. Wait until the time it names, then run it again with `--exclude <crate>` for each crate that is already there.
 
