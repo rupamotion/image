@@ -1,5 +1,7 @@
 # @rupamotion/image
 
+<img src="https://raw.githubusercontent.com/rupamotion/image/main/docs/images/hero.svg" alt="" width="700">
+
 **Tiny. Fast. Private.** Compress and convert images in the browser, in Node and in your terminal. Your images never leave your device.
 
 **[Try it free in your browser →](https://rupamotion.com/image/)** No sign-up, no uploads, no tracking.
