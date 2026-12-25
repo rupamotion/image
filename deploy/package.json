@@ -1,0 +1,8 @@
+{
+  "name": "rupamotion-image-deploy",
+  "private": true,
+  "description": "The tool that uploads the built site to Cloudflare, with its whole dependency tree locked. CI only; see docs/deploying.md.",
+  "devDependencies": {
+    "wrangler": "4.176.0"
+  }
+}

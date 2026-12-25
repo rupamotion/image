@@ -1,6 +1,12 @@
 name: Release
 
-# Push a tag like v0.1.0 after `cargo xtask version 0.1.0` is merged. See docs/releasing.md.
+# Push a tag like v0.1.0 after `cargo xtask version 0.1.0` is merged and CI is
+# green. See docs/releasing.md.
+#
+# Everything is built, tested and packed in jobs that may publish nothing. The
+# jobs that may publish run no code from the packages: they upload what was
+# packed. All of them skip what is already published, so a release that stopped
+# halfway is finished with "Re-run failed jobs".
 on:
   push:
     tags: ["v*"]
@@ -8,16 +14,51 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
-    name: Check tag matches versions
+    name: Check the tag
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # to see whether CI passed
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v5
-      - run: cargo xtask version | grep -qx "all versions are ${GITHUB_REF_NAME#v}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag matches every version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo xtask version | grep -Fqx "all versions are $version"
+          case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          { echo "version=$version"; echo "prerelease=$prerelease"; } | tee -a "$GITHUB_OUTPUT"
+      - name: The commit is on main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main ||
+            { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      # The deploy job does not count: it may still wait for its approval.
+      - name: CI passed for the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&branch=main&event=push" --jq '.workflow_runs[0].id // empty')"
+          [ -n "$run" ] || { echo "::error::CI never ran on main for $commit; tag the last commit of a push"; exit 1; }
+          open="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name != "Deploy to Cloudflare" and .conclusion != "success") | .name] | join(", ")')"
+          [ -z "$open" ] || { echo "::error::CI has not passed for $commit: $open. Re-run this job once it has."; exit 1; }
 
   cli:
     name: Build ${{ matrix.target }}
@@ -25,129 +66,248 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
+        # Each is built on a machine that can also run it, for the smoke test.
         include:
           - { target: x86_64-pc-windows-msvc, os: windows-latest }
           - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
           - { target: x86_64-apple-darwin, os: macos-latest }
           - { target: aarch64-apple-darwin, os: macos-latest }
           # Linux builds use zig to target glibc 2.17, so the binary runs on old distros too.
-          - {
-              target: x86_64-unknown-linux-gnu,
-              os: ubuntu-latest,
-              zig: x86_64-unknown-linux-gnu.2.17,
-            }
-          - {
-              target: aarch64-unknown-linux-gnu,
-              os: ubuntu-latest,
-              zig: aarch64-unknown-linux-gnu.2.17,
-            }
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, zig: x86_64-unknown-linux-musl }
-          - {
-              target: aarch64-unknown-linux-musl,
-              os: ubuntu-latest,
-              zig: aarch64-unknown-linux-musl,
-            }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, glibc: ".2.17" }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, glibc: ".2.17" }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.check.outputs.version }}
+      BINARY: target/${{ matrix.target }}/release/rupa-image${{ contains(matrix.target, 'windows') && '.exe' || '' }}
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup target add ${{ matrix.target }}
-      - if: matrix.zig
-        uses: mlugg/setup-zig@v2
-      - if: matrix.zig
-        uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tool: cargo-zigbuild
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - if: contains(matrix.target, 'linux')
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.15.2
+          use-cache: false
+      - if: contains(matrix.target, 'linux')
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-zigbuild@0.25.0
       - name: Build
         shell: bash
+        env:
+          GLIBC: ${{ matrix.glibc }}
         run: |
-          if [ -n "${{ matrix.zig }}" ]; then
-            cargo zigbuild --release --locked --package rupamotion-image-cli --target ${{ matrix.zig }}
-          else
-            cargo build --release --locked --package rupamotion-image-cli --target ${{ matrix.target }}
+          case "$TARGET" in
+            *linux*) cargo zigbuild --release --locked --package rupamotion-image-cli --target "$TARGET$GLIBC" ;;
+            *) cargo build --release --locked --package rupamotion-image-cli --target "$TARGET" ;;
+          esac
+      - name: Smoke test
+        shell: bash
+        run: |
+          if [ "$TARGET" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true; then
+            echo "::warning::no Rosetta on this runner: $TARGET was not run"
+            exit 0
           fi
-      - uses: actions/upload-artifact@v4
+          [ "$("./$BINARY" --version | tr -d '\r')" = "rupa-image $VERSION" ]
+          out="$RUNNER_TEMP/smoke"
+          "./$BINARY" optimize tests/fixtures/png-rgb24.png -d "$out"
+          for format in webp jpeg qoi; do
+            "./$BINARY" convert tests/fixtures/png-rgb24.png --to "$format" -d "$out"
+          done
+          "./$BINARY" info "$out"/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/rupa-image${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+          path: ${{ env.BINARY }}
+          if-no-files-found: error
+
+  pack:
+    name: Test and pack
+    needs: [check, cli]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install wasm-bindgen and wasm-opt
+        uses: ./.github/actions/wasm-tools
+      - name: Build WASM
+        run: cargo xtask wasm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          path: artifacts
+      # Both use the command from where a local build puts it.
+      - name: Test the npm package
+        run: |
+          binary=artifacts/cli-x86_64-unknown-linux-gnu/rupa-image
+          install -D -m 755 "$binary" target/release/rupa-image # for `cargo xtask size`
+          install -D -m 755 "$binary" target/debug/rupa-image # for the tests
+          cargo xtask size
+          (cd npm/image && node --test)
+      - name: Pack the npm packages
+        run: |
+          mkdir -p packed/platforms packed/main
+          for dir in artifacts/cli-*; do
+            target="${dir#artifacts/cli-}"
+            cargo xtask npm-platform "$target" "$(find "$dir" -type f -name 'rupa-image*')" "out/$target"
+            # "./" matters: npm reads "out/<target>" as a GitHub repository.
+            npm pack "./out/$target" --pack-destination packed/platforms
+          done
+          cargo xtask npm-prepare
+          npm pack ./npm/image --pack-destination packed/main
+          git restore npm/image/package.json
+          [ "$(ls packed/platforms | wc -l)" = "$(ls -d artifacts/cli-* | wc -l)" ]
+      - name: Pack the archives for the GitHub release
+        run: |
+          mkdir archives
+          for dir in artifacts/cli-*; do
+            target="${dir#artifacts/cli-}"
+            name="rupa-image-$GITHUB_REF_NAME-$target"
+            cp LICENSE "$dir/"
+            case "$target" in
+              *windows*) (cd "$dir" && zip -q "$GITHUB_WORKSPACE/archives/$name.zip" rupa-image.exe LICENSE) ;;
+              *)
+                # Artifacts lose the permission that makes a file executable.
+                chmod +x "$dir/rupa-image"
+                tar -czf "archives/$name.tar.gz" -C "$dir" rupa-image LICENSE
+                ;;
+            esac
+          done
+          (cd archives && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      # Builds each crate from its packed form, as `cargo publish` would, so the
+      # job with the token can skip that.
+      - name: Check the crates
+        run: cargo publish --workspace --dry-run --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: packed
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives
+          path: archives
           if-no-files-found: error
 
   npm:
     name: Publish to npm
-    needs: cli
+    needs: [check, pack]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release
     permissions:
-      contents: read
       id-token: write # npm trusted publishing and provenance
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - uses: taiki-e/install-action@v2
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tool: wasm-bindgen,wasm-opt
-      - run: cargo xtask wasm
-      - uses: actions/download-artifact@v5
-        with:
-          path: artifacts
-      - name: Publish platform packages
-        shell: bash
+          name: npm-packages
+          path: packed
+      # The main package depends on the platform packages, so it goes last.
+      - name: Publish
+        env:
+          # A prerelease must not become what `npm install` picks.
+          DIST_TAG: ${{ needs.check.outputs.prerelease == 'true' && 'next' || 'latest' }}
         run: |
-          for dir in artifacts/cli-*; do
-            target="${dir#artifacts/cli-}"
-            binary="$(find "$dir" -type f -name 'rupa-image*' | head -n 1)"
-            cargo xtask npm-platform "$target" "$binary" "out/$target"
-            npm publish "out/$target" --access public --provenance
+          for file in packed/platforms/*.tgz packed/main/*.tgz; do
+            id="$(tar -xzOf "$file" package/package.json | jq -r '.name + "@" + .version')"
+            if [ -n "$(npm view "$id" version 2>/dev/null)" ]; then
+              echo "$id is already published"
+            else
+              npm publish "./$file" --access public --provenance --tag "$DIST_TAG"
+            fi
           done
-      - name: Publish @rupamotion/image
-        run: |
-          cargo xtask npm-prepare
-          npm publish npm/image --access public --provenance
 
   crates:
     name: Publish to crates.io
-    needs: cli
+    needs: [check, npm]
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: read
       id-token: write # crates.io trusted publishing
     steps:
-      - uses: actions/checkout@v5
-      - uses: rust-lang/crates-io-auth-action@v1
-        id: auth
-      - run: cargo publish --workspace --locked
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the crates that are not published yet
+        id: crates
         env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          args=""
+          for crate in $(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.publish == null) | .name'); do
+            # The index answers 404 for a crate that does not exist yet.
+            status="$(curl -sS --retry 3 -o index.json -w '%{http_code}' "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate")"
+            case "$status" in
+              200) ;;
+              404) : > index.json ;;
+              *) echo "::error::crates.io answered $status for $crate"; exit 1 ;;
+            esac
+            if jq -e --arg version "$VERSION" 'select(.vers == $version)' index.json > /dev/null; then
+              echo "$crate $VERSION is already published"
+            else
+              args="$args --package $crate"
+            fi
+          done
+          rm -f index.json
+          echo "args=$args" | tee -a "$GITHUB_OUTPUT"
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.crates.outputs.args != ''
+        id: auth
+      # --no-verify: no build script or macro runs next to the token. The pack
+      # job has built every crate from its packed form.
+      - name: Publish
+        if: steps.crates.outputs.args != ''
+        env:
+          ARGS: ${{ steps.crates.outputs.args }}
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          read -ra args <<< "$ARGS"
+          cargo publish "${args[@]}" --locked --no-verify
 
   github:
     name: GitHub release
-    needs: cli
+    needs: [check, crates]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
-      - name: Package archives
-        shell: bash
-        run: |
-          mkdir dist
-          for dir in artifacts/cli-*; do
-            target="${dir#artifacts/cli-}"
-            name="rupa-image-${GITHUB_REF_NAME}-${target}"
-            if [[ "$target" == *windows* ]]; then
-              (cd "$dir" && zip -q "$GITHUB_WORKSPACE/dist/$name.zip" rupa-image.exe)
-            else
-              chmod +x "$dir/rupa-image"
-              tar -czf "dist/$name.tar.gz" -C "$dir" rupa-image
-            fi
-          done
-          (cd dist && sha256sum * > SHA256SUMS)
+          name: archives
+          path: archives
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          # gh makes a draft, uploads the files, then publishes it. A draft is
+          # what an interrupted run left behind.
+          draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$draft" = false ]; then
+            echo "$GITHUB_REF_NAME is already released"
+            exit 0
+          fi
+          [ "$draft" != true ] || gh release delete "$GITHUB_REF_NAME" --yes
+          flags=()
+          [ "$PRERELEASE" != true ] || flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" archives/* --generate-notes --verify-tag "${flags[@]}"

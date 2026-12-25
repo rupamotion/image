@@ -17,8 +17,10 @@ cargo test --workspace         # Rust tests
 cargo xtask wasm               # build the WebAssembly modules
 pnpm --filter web build        # needed first by the web app's dist tests
 pnpm test                      # npm package and web app tests
-pnpm dev                       # web app at http://localhost:4321
+pnpm dev                       # web app at http://localhost:4321/image/
 ```
+
+User documentation is Markdown in `apps/web/src/content/docs`, one file per page. Run the examples you change.
 
 The web app's dist tests check `apps/web/dist`, so build again after changing a page. They expect a build made without `SITE`; to check a build made with `SITE=https://…`, run them with the same `SITE` set (`SITE=https://… pnpm --filter web test`). Without `dist/` they are skipped.
 
@@ -41,7 +43,7 @@ These are enforced by lints and CI, so they are not up for debate in review:
 2. **No panics in library code.** `unwrap`, `expect`, `panic!`, slice indexing and unchecked arithmetic are denied by Clippy. Return an `Error` instead. Tests may unwrap.
 3. **Check limits before allocating.** Any size read from a file goes through `Limits` first.
 4. **Every parser gets a fuzz target** in `fuzz/` in the same pull request.
-5. **No networking code** anywhere in the Rust workspace. `deny.toml` bans HTTP crates.
+5. **No networking code** anywhere in the Rust workspace. `deny.toml` lists every crate that may be used, so a new one fails CI until it is added there on purpose.
 6. **Size budgets.** `cargo xtask size` must pass. If a change has to grow the output, explain why in the pull request.
 7. **New dependencies need a reason.** Core crates stay dependency-free. Decoders for complex formats may use tested crates ([key decisions](docs/architecture.md#key-decisions)); licenses must pass `cargo deny check`.
 

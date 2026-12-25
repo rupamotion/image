@@ -1,95 +1,160 @@
+<div align="center">
+
+<img src="apps/web/src/illustrations/index.svg" alt="" width="700">
+
 # Rupamotion Image
 
-**Tiny. Fast. Private.** Image compression and conversion that never leaves your device.
+**Tiny. Fast. Private.**<br>
+Image compression and conversion that never leaves your device.
 
-One Rust core, three ways to use it:
+[![npm](https://img.shields.io/npm/v/@rupamotion/image)](https://www.npmjs.com/package/@rupamotion/image)
+[![crates.io](https://img.shields.io/crates/v/rupamotion-image)](https://crates.io/crates/rupamotion-image)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-- **Terminal**: `npx @rupamotion/image`, a native binary for Windows, macOS and Linux
-- **JavaScript**: `@rupamotion/image` on npm, WebAssembly for browsers, Node, Deno and Bun
-- **Web app**: drag, drop, done, entirely in your browser; one page per task, with a ZIP download for several files
+[Get started](#get-started) · [Usage](#usage) · [Formats](#formats) · [Benchmarks](#benchmarks) · [Contributing](#contributing)
 
-> [!WARNING]
-> Early development. PNG optimization (lossless and lossy), JPEG compression, WebP (lossless and lossy), and conversion between PNG, JPEG, WebP, BMP, QOI, Netpbm and TGA work today. Nothing is stable before 1.0.
+</div>
 
-## Why
+Rupamotion Image makes PNG, JPEG and WebP files smaller and converts between common image formats. One Rust core powers three tools:
 
-- **Private by construction.** Images are processed in memory on your machine. The CLI and core contain no networking code (enforced in CI with `cargo-deny`), and the web app ships a Content-Security-Policy that stops the browser from sending data anywhere.
-- **Small.** Codecs are opt-in features, so you carry only the formats you use. Size budgets are checked on every pull request.
-- **Fast.** Native code in the terminal, WebAssembly in the browser, one implementation for both.
-- **Quality you can measure.** "Visually lossless" will mean a perceptual score target (SSIMULACRA2), not a guessed quality number. Output is never larger than the input.
-- **Never crashes on bad input.** No `unsafe`, no panics in library code, limits checked before allocating, and fuzzing every night.
+- **Command line**: a native program for Windows, macOS and Linux.
+- **JavaScript library**: WebAssembly for browsers, Node, Deno and Bun.
+- **Web app**: drop your images in and download the results. Nothing is uploaded.
 
-## Quick start
+## Why Rupamotion Image
+
+- **Private.** Images are processed on your own machine. The Rust code contains no networking, and the web app's security policy stops the browser from sending data to other sites.
+- **Small files.** The encoders are written for this project and [measured against the best-known tools](#benchmarks). Optimizing never returns a larger file.
+- **Lossless by default.** `optimize` keeps every pixel unless you ask for lossy compression.
+- **Light.** Each format is optional, so you only carry the ones you use. CI checks size limits on every pull request.
+- **Robust.** No `unsafe` code, no panics allowed in library code, and size limits checked before memory is allocated.
+
+## Get started
+
+Try it without installing anything:
 
 ```sh
-npx @rupamotion/image optimize *.png --in-place     # smaller, identical pixels
-npx @rupamotion/image optimize *.png --lossy -d small   # about a third of the size, quality 80
-npx @rupamotion/image optimize *.jpg --in-place     # JPEG too: smaller, identical pixels
-npx @rupamotion/image optimize *.jpg -q 75 -d small     # JPEG encoded again at quality 75
-npx @rupamotion/image convert *.jpg --to webp -q 80     # lossy WebP, about cwebp's quality 80
-npx @rupamotion/image convert logo.png --to webp        # lossless WebP, identical pixels
-npx @rupamotion/image convert scan.bmp --to png
-npx @rupamotion/image convert *.ppm --to bmp --out-dir converted
-npx @rupamotion/image formats
+npx @rupamotion/image optimize photo.png -d small
 ```
+
+This writes a smaller `small/photo.png` with exactly the same pixels. To install:
+
+| For                     | Command                                  |
+| ----------------------- | ---------------------------------------- |
+| Command line, with npm  | `npm install --global @rupamotion/image` |
+| Command line, with Rust | `cargo install rupamotion-image-cli`     |
+| JavaScript projects     | `npm install @rupamotion/image`          |
+| Rust projects           | `cargo add rupamotion-image`             |
+
+The npm package needs Node 20 or newer and has native programs for Windows, macOS and Linux, on x64 and arm64. Building with Rust needs version 1.100 or newer. The API may change before 1.0.
+
+## Usage
+
+### Command line
+
+Make files smaller:
+
+```sh
+rupa-image optimize photo.png --in-place          # same pixels, fewer bytes
+rupa-image optimize photo.png --lossy -d small    # much smaller, saved in small/
+rupa-image optimize photo.jpg -q 75 -d small      # choose the quality, 0 to 100
+```
+
+Convert to another format:
+
+```sh
+rupa-image convert logo.png --to webp             # lossless WebP
+rupa-image convert photo.jpg --to webp -q 80      # lossy WebP
+rupa-image convert scan.bmp -o scan.png           # format taken from the file name
+```
+
+Both commands accept several files at once, but not directories. Add `--effort max` to search longer for a smaller file, or `--json` for output that scripts can read.
+
+### JavaScript
+
+Functions take the bytes of an image file and return the new file as a `Uint8Array`.
 
 ```js
-import { convert, detectFormat, optimize } from "@rupamotion/image";
+import { convert, optimize } from "@rupamotion/image";
 
 const smaller = await optimize(pngBytes); // same pixels, fewer bytes
-const tiny = await optimize(pngBytes, { mode: "lossy", quality: 80 }); // up to 256 colors
-const png = await convert(bmpBytes, "png"); // Uint8Array
-const webp = await convert(jpegBytes, "webp", { quality: 80 }); // lossy WebP
-await detectFormat(bytes); // "png", "jpeg", "webp", ... or null
+const lossy = await optimize(pngBytes, { quality: 80 }); // much smaller
+const webp = await convert(jpegBytes, "webp", { quality: 80 });
 ```
 
-```toml
-# Cargo.toml
-rupamotion-image = "0.0"
+See the [JavaScript guide](apps/web/src/content/docs/javascript.md) for browser examples and all options.
+
+### Rust
+
+```rust
+use rupamotion_image::{Format, Limits, convert};
+
+let png = convert(&bmp_bytes, Format::Png, &Limits::default())?;
 ```
+
+### Guides
+
+[Command line](apps/web/src/content/docs/cli.md) · [JavaScript](apps/web/src/content/docs/javascript.md) · [Rust](apps/web/src/content/docs/rust.md) · [Formats and quality](apps/web/src/content/docs/formats.md)
 
 ## Formats
 
-| Format                             |    Detect    |        Read        |    Write    |
-| ---------------------------------- | :----------: | :----------------: | :---------: |
-| PNG (lossless and lossy optimizer) |      ✅      |         ✅         |     ✅      |
-| JPEG (baseline and progressive)    |      ✅      |         ✅         |     ✅      |
-| BMP, QOI                           |      ✅      |         ✅         |     ✅      |
-| Netpbm (PBM/PGM/PPM/PAM)           |      ✅      |         ✅         | PGM/PPM/PAM |
-| TGA                                | by extension |         ✅         |     ✅      |
-| WebP (lossless and lossy)          |      ✅      |         ✅         |     ✅      |
-| GIF                                |      ✅      |      planned       |   planned   |
-| ICO, TIFF, AVIF, JPEG XL           |      ✅      |      planned       |    later    |
-| HEIF/HEIC                          |      ✅      | under legal review |     no      |
+| Format | Read | Write | Optimize | Notes                                          |
+| ------ | :--: | :---: | :------: | ---------------------------------------------- |
+| PNG    |  ✅  |  ✅   |    ✅    | Lossless, or lossy with up to 256 colors       |
+| JPEG   |  ✅  |  ✅   |    ✅    | Baseline and progressive                       |
+| WebP   |  ✅  |  ✅   |    ✅    | Lossless and lossy, no animation yet           |
+| BMP    |  ✅  |  ✅   |    –     |                                                |
+| QOI    |  ✅  |  ✅   |    –     |                                                |
+| Netpbm |  ✅  |  ✅   |    –     | Reads PBM, PGM, PPM, PAM; writes PGM, PPM, PAM |
+| TGA    |  ✅  |  ✅   |    –     | Recognized by file extension                   |
 
-Every encoder picks the smallest layout that keeps every pixel: gray when the image is gray, alpha only when some pixel uses it. PNG goes further: palettes, 1/2/4-bit depths, color-key transparency, several filter strategies, and our own DEFLATE encoder with near-optimal parsing. PNG and Netpbm keep 16-bit samples; the other formats store 8 bits.
+Color profiles are kept between PNG, JPEG and WebP. The other formats cannot store one, so it is dropped.
 
-Lossy PNG (`--lossy`, `--quality`, `mode: "lossy"`) reduces the image to a palette of at most 256 colors with adaptive dithering, chosen and checked against a quality target; images that cannot reach it stay lossless, and lossy output is never larger than lossless.
+GIF is planned next, followed by ICO, TIFF, AVIF and JPEG XL. These formats and HEIF are already detected, but not read or written.
 
-JPEG output uses quantization tables of our own, trellis quantization, Huffman tables made for each image, 4:2:0 chroma and progressive scans where they are smaller. Quality numbers (80 by default) give about the visual quality mozjpeg gives at the same number, and on the Kodak photographs our files are smaller than mozjpeg's at equal quality by SSIM, PSNR, VMAF and XPSNR alike. Optimizing a JPEG without a quality changes no pixel, as jpegtran does: its coefficients are read by our own code and written again with Huffman tables made for them and progressive scans searched for them, 2–6 % smaller for typical camera and libjpeg files and still 0.1–2.5 % smaller for mozjpeg's own, and every result is decoded and compared with the original. Recompressing it at a quality keeps its color profile, turns it upright, removes camera metadata unless asked, and never returns a larger file. Decoding uses the zune-jpeg crate.
+## Benchmarks
 
-Lossless PNG output is smaller than `oxipng -o max`'s, already at the default effort, on each kind of content in our benchmark of real photos, screenshots, graphics and dithered palettes, and lossy output beats a popular web service on size and measured quality for the photograph we tried: see [benches/README.md](benches/README.md) for numbers and how to reproduce them. Everything, including the quantizer and the DEFLATE encoder, is our own code under the MIT license.
+Size differences at the default effort. **Negative means our files are smaller.**
 
-WebP output comes from two encoders of our own. Lossless WebP keeps every pixel, the color of fully transparent ones included, and is 27 % smaller than the PNG files of our photographs and 65 % smaller on screenshots; it is smaller than the smallest files cwebp makes (`-m 6`) on screenshots and dithered palettes and within 0.4 % on photographs, in under a quarter of the time. Lossy WebP is smaller than cwebp's default (`-m 4`) at equal quality on the Kodak photographs: 3.7 % at equal SSIM and 5.0 % at equal PSNR (BD-rates), with quality numbers that mean about what they mean in cwebp and transparency stored losslessly. Optimizing a lossless WebP codes it again without changing a pixel; a lossy one keeps its image data and loses metadata unless asked. Decoding uses the image-webp crate.
+**Lossless**, compared with each tool at its strongest setting:
 
-Decoders are checked against ffmpeg, an independent implementation, on fixtures it writes, and ffmpeg must read our files back pixel for pixel. Encoders and optimizers are written in-house, since they decide quality and size. Complex decoders use well-tested, fuzzed Rust crates. [docs/architecture.md](docs/architecture.md#key-decisions) explains why.
+| Content          | PNG vs `oxipng -o max` | WebP vs libwebp `-m 6` |
+| ---------------- | ---------------------: | ---------------------: |
+| Photographs      |                 −0.1 % |                 +0.4 % |
+| Screenshots      |                 −2.3 % |                 −1.2 % |
+| Graphics         |                 −1.7 % |                 +1.0 % |
+| Dithered palette |                 −0.3 % |                 −0.3 % |
 
-## Repository layout
+**Lossy**, average size difference at equal quality on the 24 Kodak photographs:
+
+| Compared with            | At equal SSIM | At equal PSNR |
+| ------------------------ | ------------: | ------------: |
+| JPEG vs mozjpeg          |        −6.1 % |       −19.8 % |
+| WebP vs libwebp (`-m 4`) |        −3.7 % |        −5.0 % |
+
+Small files take priority over speed, so some encodes take longer than with other tools. [benches/README.md](benches/README.md) has the timings, the test images, the cases where other tools win, and the scripts to reproduce every number.
+
+## How it works
+
+Encoders decide file size and quality, so we write our own. For complex formats such as PNG, JPEG and WebP, reading is left to well-tested Rust crates, because decoders are where most crashes and security bugs occur. Losslessly optimized files are decoded again and compared with the original before they are returned.
+
+[docs/architecture.md](docs/architecture.md) covers the design in detail.
 
 ```
-crates/        Rust: core, one crate per codec, CLI, WASM bindings
-npm/image/     The @rupamotion/image npm package (JS API + CLI launcher)
-apps/web/      Web app (Astro + Svelte, static), built on the npm package
-fuzz/          cargo-fuzz targets
-xtask/         Build and release automation (cargo xtask)
-docs/          Architecture and decision records
+crates/        Rust core, one crate per codec, CLI and WebAssembly bindings
+npm/image/     JavaScript package
+apps/web/      Web app and user documentation (Astro and Svelte)
+benches/       Benchmarks
+fuzz/          Fuzzing targets
+xtask/         Build and release tasks
+docs/          Architecture, deployment and release notes for contributors
 ```
-
-See [docs/architecture.md](docs/architecture.md) for how the pieces fit.
 
 ## Contributing
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup and the rules that keep the project stable. Please report security issues privately, as described in [SECURITY.md](SECURITY.md).
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and please follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+Found a security problem? Report it privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

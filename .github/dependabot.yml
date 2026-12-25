@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /
+    directories: [/, /fuzz]
     schedule:
       interval: weekly
     groups:
@@ -14,8 +14,20 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    # `astro check` does not support TypeScript 7 yet.
+    ignore:
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+  # Wrangler and everything it needs, for the deploy job.
+  - package-ecosystem: npm
+    directory: /deploy
+    schedule:
+      interval: weekly
+    groups:
+      deploy:
+        patterns: ["*"]
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/wasm-tools]
     schedule:
       interval: weekly
     groups:
