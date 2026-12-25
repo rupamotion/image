@@ -6,13 +6,17 @@ The site lives under a path, `https://rupamotion.com/image/`, with the documenta
 
 ## Security headers
 
-Two Content-Security-Policies keep images on the device. Each page has its own in a `<meta>` tag, with hashes Astro computes. A worker does not get the page's policy, so the built scripts, which include the worker that holds the images, are served with a stricter one from `_headers`: scripts, WebAssembly and requests from the site's own origin, and nothing else.
+Two Content-Security-Policies keep images on the device. Each page has its own in a `<meta>` tag, with hashes Astro computes. A worker does not get the page's policy, so the built scripts, which include the worker that holds the images, are served with a stricter one from `_headers`: scripts and WebAssembly from the site's own origin, and nothing else.
 
-`astro preview` does not send these headers. To check a build with them:
+The Rupamotion Studio and its accounts are on the same domain. A signed-in visitor's cookie goes to every address there, so both policies limit requests to `https://rupamotion.com/image/`, and pages may not open frames. Code on these pages can then not call `/api` or reach into `/studio` by those means. The rest of rupamotion.com uses analytics; this site must not.
+
+A build therefore only works fully at its public address, and the Worker has no `workers.dev` address.
+
+To check a build with these headers, adjusted to a local address:
 
 ```sh
 pnpm --filter web build
-node apps/web/test/serve.ts        # http://localhost:4330/image/
+pnpm --filter web preview          # http://localhost:4330/image/
 ```
 
 ## How the token is kept safe

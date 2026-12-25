@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { tools } from "../src/data/tools.ts";
-import { BASE, ORIGIN, SOURCE, href } from "../src/lib/base.ts";
+import { BASE, ORIGIN, PRIVACY, SOURCE, href } from "../src/lib/base.ts";
 import { headersFor } from "./cloudflare.ts";
 
 const dist = new URL("../dist/", import.meta.url);
@@ -58,7 +58,7 @@ for (const t of tools) {
     assert.ok(!html.includes(' style="'), "no style attribute");
 
     for (const [, url] of html.matchAll(/(?:src|href)="(http[^"]*)"/g)) {
-      const allowed = url === SOURCE || url!.startsWith(`${ORIGIN}${BASE}/`);
+      const allowed = url === SOURCE || url === PRIVACY || url!.startsWith(`${ORIGIN}${BASE}/`);
       assert.ok(allowed, `link to another origin: ${url}`);
     }
 
@@ -201,12 +201,21 @@ test("the workers may load only this site's code and WebAssembly", { skip }, () 
     assert.deepEqual(strict?.split(/;\s*/), [
       "default-src 'none'",
       "script-src 'self' 'wasm-unsafe-eval'",
-      "connect-src 'self'",
+      `connect-src ${ORIGIN}${BASE}/`,
     ]);
     assert.ok(headers.get("cache-control")?.includes("immutable"));
   }
   const onPage = headersFor(rules, `${BASE}/compress-png/`);
   assert.equal(onPage.get("content-security-policy"), "frame-ancestors 'none'");
+});
+
+test("pages can reach only this site's own path, and no frames", { skip }, () => {
+  for (const path of [...tools.map((t) => t.path), "/docs/"]) {
+    const policy = /http-equiv="content-security-policy" content="([^"]*)"/i.exec(page(path));
+    const rules = decode(policy![1]!).split(/;\s*/);
+    assert.ok(rules.includes(`connect-src ${ORIGIN}${BASE}/`), `${path}: connect-src`);
+    assert.ok(rules.includes("frame-src 'none'"), `${path}: frame-src`);
+  }
 });
 
 test("each WebAssembly module is built once", { skip }, () => {

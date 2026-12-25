@@ -1,7 +1,7 @@
 ---
 import "../styles/global.css";
 import { type ToolEntry, tools } from "../data/tools";
-import { ORIGIN, SOURCE, href } from "../lib/base";
+import { ORIGIN, PRIVACY, SOURCE, href } from "../lib/base";
 
 interface Props {
   /** The whole `<title>`, as written. */
@@ -164,6 +164,10 @@ const structured =
         <p>
           Open source under the MIT license: <a href={SOURCE}>github.com/rupamotion/image</a>. Read
           the <a href={href("/docs/")}>documentation</a>.
+        </p>
+        <p>
+          These pages use no analytics and no cookies. For hosting and contact details, see the
+          <a href={PRIVACY}>Privacy Policy</a> of rupamotion.com.
         </p>
       </div>
       <nav class="all" aria-label="Every tool">
