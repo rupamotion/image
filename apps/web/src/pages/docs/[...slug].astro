@@ -2,7 +2,7 @@
 import { getCollection, render } from "astro:content";
 import "../../styles/code.css";
 import Base from "../../layouts/Base.astro";
-import { href } from "../../lib/base";
+import { SOURCE, href } from "../../lib/base";
 
 export async function getStaticPaths() {
   const docs = await getCollection("docs");
@@ -22,7 +22,7 @@ const next = pages[at + 1];
 const { name, title, description, h1, lead } = entry.data;
 const { Content, headings } = await render(entry);
 const sections = headings.filter((h) => h.depth === 2);
-const edit = `https://github.com/rupamotion/image/edit/main/apps/web/src/content/docs/${entry.id}.md`;
+const edit = `${SOURCE}/edit/main/apps/web/src/content/docs/${entry.id}.md`;
 ---
 
 <Base title={title} description={description} doc={{ name, path: pathOf(entry.id) }}>

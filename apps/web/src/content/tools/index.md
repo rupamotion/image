@@ -7,7 +7,7 @@ faq:
   - q: Are my images uploaded?
     a: No. The compressor is WebAssembly that runs on your device. Security policies on the page and on the converter make your browser block requests to any other site. The code for each format loads the first time you use it, from this site only.
   - q: Is it free?
-    a: Yes. There are no accounts and no limit on the number of files, and the code is open source under the MIT license. One image can have up to 256 megapixels, if your device has the memory for it.
+    a: Yes. There are no accounts and no limit on the number of files, and the code is open source under the MIT license. One image can have up to 70 megapixels, if your device has the memory for it.
   - q: Which formats can I use?
     a: PNG, JPEG, WebP, BMP, QOI, TGA and Netpbm, both as the image you drop and as the file you get. Netpbm files can be PBM, PGM, PPM or PAM when you drop them, and you get PGM, PPM or PAM. Animated WebP, GIF and AVIF are not supported yet.
   - q: Is metadata such as the location removed?
@@ -36,4 +36,6 @@ Every tool reads PNG, JPEG, WebP, BMP, QOI, TGA and Netpbm. Pick a single conver
 
 ## Private by design
 
-Nothing is uploaded. The code runs in your browser as WebAssembly, and your browser blocks both the page and the converter from contacting any other site, so your images stay on your device. There is no account to make, no watermark and no daily limit.
+Nothing is uploaded. The code runs in your browser as WebAssembly, and your browser blocks both the page and the converter from contacting any other site, so your images stay on your device. There is no account to make, no tracking, no watermark and no daily limit.
+
+You do not have to take our word for it: the [source code is on GitHub](https://github.com/rupamotion/image). The same engine also runs [in your terminal](/image/docs/cli/), [in JavaScript](/image/docs/javascript/) and [in Rust](/image/docs/rust/).

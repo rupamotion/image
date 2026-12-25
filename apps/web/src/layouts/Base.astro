@@ -1,7 +1,7 @@
 ---
 import "../styles/global.css";
 import { type ToolEntry, tools } from "../data/tools";
-import { href } from "../lib/base";
+import { ORIGIN, SOURCE, href } from "../lib/base";
 
 interface Props {
   /** The whole `<title>`, as written. */
@@ -17,11 +17,8 @@ interface Props {
 
 const { title, description, tool, faq = [], doc, noindex = false } = Astro.props;
 const siteName = "Rupamotion Image";
-const source = "https://github.com/rupamotion/image";
 
-// Absolute links need the public address (SITE at build time).
-const site = Astro.site;
-const absolute = (path: string) => (site ? new URL(href(path), site).href : undefined);
+const absolute = (path: string) => ORIGIN + href(path);
 const path = tool?.path ?? doc?.path;
 const canonical = path && !noindex ? absolute(path) : undefined;
 const ogImage = absolute(`/og/${tool?.family ?? "all"}.png`);
@@ -95,14 +92,10 @@ const structured =
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     {canonical && <meta property="og:url" content={canonical} />}
-    {ogImage && (
-      <>
-        <meta property="og:image" content={ogImage} />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
-      </>
-    )}
-    <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     {structured && <script type="application/ld+json" is:inline set:html={structured} />}
   </head>
   <body>
@@ -112,7 +105,7 @@ const structured =
         {siteName}
       </a>
       <nav aria-label="Main">
-        <a href={href("/")} aria-current={tool?.path === "/" ? "page" : undefined}>
+        <a class="home" href={href("/")} aria-current={tool?.path === "/" ? "page" : undefined}>
           All tools
         </a>
         <details class="menu">
@@ -156,6 +149,7 @@ const structured =
         <a href={href("/docs/")} aria-current={doc ? "page" : undefined}>
           Docs
         </a>
+        <a href={SOURCE}>GitHub</a>
       </nav>
     </header>
     <main class:list={["col", { wide: doc }]}>
@@ -168,7 +162,7 @@ const structured =
           your browser blocks this page and its converter from contacting any other site.
         </p>
         <p>
-          Open source under the MIT license: <a href={source}>github.com/rupamotion/image</a>. Read
+          Open source under the MIT license: <a href={SOURCE}>github.com/rupamotion/image</a>. Read
           the <a href={href("/docs/")}>documentation</a>.
         </p>
       </div>
@@ -449,6 +443,11 @@ const structured =
     .top nav {
       flex-wrap: wrap;
       column-gap: 1rem;
+    }
+
+    /* The site name goes to the same page. */
+    .top .home {
+      display: none;
     }
 
     .panel {

@@ -1,19 +1,16 @@
 // Checks the built site. Run `pnpm --filter web build` first; without dist/
-// these tests are skipped. Set SITE to the value the build used, and leave it
-// unset for a build made without SITE. A stale build fails, since the pages
-// are compared with the Markdown copy.
+// these tests are skipped. A stale build fails, since the pages are compared
+// with the Markdown copy.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { tools } from "../src/data/tools.ts";
-import { BASE, href } from "../src/lib/base.ts";
+import { BASE, ORIGIN, SOURCE, href } from "../src/lib/base.ts";
 import { headersFor } from "./cloudflare.ts";
 
 const dist = new URL("../dist/", import.meta.url);
 const root = new URL(`.${BASE}/`, dist);
 const skip = !existsSync(dist) && "dist/ does not exist; run the build first";
-const site = process.env.SITE ? new URL(process.env.SITE).href.replace(/\/$/, "") : undefined;
-const SOURCE = "https://github.com/rupamotion/image";
 
 function page(path: string): string {
   return readFileSync(new URL(`.${path}index.html`, root), "utf8");
@@ -61,7 +58,7 @@ for (const t of tools) {
     assert.ok(!html.includes(' style="'), "no style attribute");
 
     for (const [, url] of html.matchAll(/(?:src|href)="(http[^"]*)"/g)) {
-      const allowed = url === SOURCE || (site !== undefined && url!.startsWith(`${site}/`));
+      const allowed = url === SOURCE || url!.startsWith(`${ORIGIN}${BASE}/`);
       assert.ok(allowed, `link to another origin: ${url}`);
     }
 
@@ -78,22 +75,16 @@ for (const t of tools) {
     const ogImage = /<meta property="og:image" content="([^"]*)"/.exec(html);
     const crumbs = nodes.find((n) => n["@type"] === "BreadcrumbList");
     const card = /<meta name="twitter:card" content="([^"]*)"/.exec(html)?.[1];
-    assert.equal(card, ogImage ? "summary_large_image" : "summary", "twitter:card");
-    if (site) {
-      assert.equal(canonical?.[1], `${site}${href(t.path)}`, "canonical");
-      assert.equal(ogImage?.[1], `${site}${BASE}/og/${t.family}.png`, "og:image");
-      if (t.slug !== "index") {
-        assert.ok(crumbs, "BreadcrumbList");
-        const items = crumbs["itemListElement"] as { item: string }[];
-        assert.deepEqual(
-          items.map((i) => i.item),
-          [`${site}${href("/")}`, `${site}${href(t.path)}`],
-        );
-      }
-    } else {
-      assert.equal(canonical, null, "no canonical without SITE");
-      assert.equal(ogImage, null, "no og:image without SITE");
-      assert.equal(crumbs, undefined, "no breadcrumbs without SITE");
+    assert.equal(card, "summary_large_image", "twitter:card");
+    assert.equal(canonical?.[1], ORIGIN + href(t.path), "canonical");
+    assert.equal(ogImage?.[1], `${ORIGIN}${BASE}/og/${t.family}.png`, "og:image");
+    if (t.slug !== "index") {
+      assert.ok(crumbs, "BreadcrumbList");
+      const items = crumbs["itemListElement"] as { item: string }[];
+      assert.deepEqual(
+        items.map((i) => i.item),
+        [ORIGIN + href("/"), ORIGIN + href(t.path)],
+      );
     }
   });
 }
@@ -111,9 +102,49 @@ for (const id of docs) {
     assert.ok(!html.includes(' style="'), "no style attribute");
     assert.ok(graph(html).some((n) => n["@type"] === "TechArticle"));
     const canonical = /<link rel="canonical" href="([^"]*)"/.exec(html)?.[1];
-    assert.equal(canonical, site && `${site}${href(path)}`, "canonical");
+    assert.equal(canonical, ORIGIN + href(path), "canonical");
   });
 }
+
+/** The Markdown outside the site that sends readers to it. */
+const guides = [
+  "README.md",
+  "npm/image/README.md",
+  "npm/image/package.json",
+  "Cargo.toml",
+  "CONTRIBUTING.md",
+  "docs/README.md",
+  "docs/architecture.md",
+  "docs/deploying.md",
+  "docs/releasing.md",
+];
+
+test("links from the repository to the site lead somewhere", { skip }, () => {
+  let links = 0;
+  for (const file of guides) {
+    const text = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
+    for (const [link] of text.matchAll(/https:\/\/rupamotion\.com\/image[^\s)"`<>]*/g)) {
+      if (link.endsWith("*")) continue; // a route pattern
+      const { pathname, hash } = new URL(link);
+      const target = new URL(`.${pathname}${pathname.endsWith("/") ? "index.html" : ""}`, dist);
+      assert.ok(existsSync(target), `${file}: ${link} does not exist`);
+      if (hash) {
+        const html = readFileSync(target, "utf8");
+        assert.ok(html.includes(`id="${hash.slice(1)}"`), `${file}: ${link}`);
+      }
+      links += 1;
+    }
+  }
+  assert.ok(links > 10, "found the links");
+});
+
+test("every page links to the source and the documentation", { skip }, () => {
+  for (const path of [...tools.map((t) => t.path), "/docs/"]) {
+    const header = /<header[\s\S]*?<\/header>/.exec(page(path))![0];
+    assert.ok(header.includes(`href="${SOURCE}"`), `${path}: GitHub`);
+    assert.ok(header.includes(`href="${href("/docs/")}"`), `${path}: Docs`);
+  }
+});
 
 test("every internal link and anchor leads somewhere", { skip }, () => {
   const files = ["404.html", ...tools.map((t) => `.${t.path}index.html`)];

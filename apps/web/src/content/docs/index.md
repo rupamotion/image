@@ -59,3 +59,7 @@ rupa-image optimize photo.png --lossy -d smaller
 ## Privacy
 
 Images are read, processed and written on your machine. The tools make no network requests with your images, and there is no tracking.
+
+## Source and help
+
+The code is open source under the MIT license, [on GitHub](https://github.com/rupamotion/image). Something not working, or an idea? [Open an issue](https://github.com/rupamotion/image/issues). How the encoders compare with other tools, and how to repeat the measurements, is in the [benchmarks](https://github.com/rupamotion/image/blob/main/benches/README.md).

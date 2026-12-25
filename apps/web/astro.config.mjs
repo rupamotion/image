@@ -2,11 +2,7 @@ import { copyFileSync, rmSync } from "node:fs";
 import sitemap from "@astrojs/sitemap";
 import svelte from "@astrojs/svelte";
 import { defineConfig } from "astro/config";
-import { BASE } from "./src/lib/base.ts";
-
-// The public origin, for canonical links and the sitemap. Set it when building
-// for production, without the base path, for example SITE=https://example.com.
-const site = process.env.SITE || undefined;
+import { BASE, ORIGIN } from "./src/lib/base.ts";
 
 /**
  * Cloudflare serves files by their full path, so the site is built into
@@ -25,10 +21,10 @@ const cloudflare = {
 };
 
 export default defineConfig({
-  site,
+  site: ORIGIN,
   base: BASE,
   outDir: `./dist${BASE}`,
-  integrations: [svelte(), cloudflare, ...(site ? [sitemap()] : [])],
+  integrations: [svelte(), cloudflare, sitemap()],
   // Every page is plain HTML, served as static files (Cloudflare Workers
   // static assets; see wrangler.jsonc).
   output: "static",

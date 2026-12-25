@@ -1,90 +1,63 @@
 <div align="center">
 
-<img src="apps/web/src/illustrations/index.svg" alt="" width="700">
+<img src="docs/images/hero.svg" alt="" width="700">
 
 # Rupamotion Image
 
 **Tiny. Fast. Private.**<br>
-Image compression and conversion that never leaves your device.
+Make images smaller and convert them, without sending them anywhere.
+
+### [Try it free in your browser →](https://rupamotion.com/image/)
+
+No sign-up · No uploads · No tracking
 
 [![npm](https://img.shields.io/npm/v/@rupamotion/image)](https://www.npmjs.com/package/@rupamotion/image)
 [![crates.io](https://img.shields.io/crates/v/rupamotion-image)](https://crates.io/crates/rupamotion-image)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Get started](#get-started) · [Usage](#usage) · [Formats](#formats) · [Benchmarks](#benchmarks) · [Contributing](#contributing)
+[Web app](https://rupamotion.com/image/) · [Documentation](https://rupamotion.com/image/docs/) · [Benchmarks](#benchmarks) · [Contributing](#contributing)
 
 </div>
 
-Rupamotion Image makes PNG, JPEG and WebP files smaller and converts between common image formats. One Rust core powers three tools:
+Rupamotion Image makes PNG, JPEG and WebP files smaller and converts between common image formats. One Rust core powers four tools:
 
-- **Command line**: a native program for Windows, macOS and Linux.
-- **JavaScript library**: WebAssembly for browsers, Node, Deno and Bun.
-- **Web app**: drop your images in and download the results. Nothing is uploaded.
+| Use it                  | Start with                                            | Guide                                                       |
+| ----------------------- | ----------------------------------------------------- | ----------------------------------------------------------- |
+| **In the browser**      | [rupamotion.com/image](https://rupamotion.com/image/) | Drop your images in and download the results                |
+| **On the command line** | `npx @rupamotion/image optimize photo.png -d small`   | [Command line](https://rupamotion.com/image/docs/cli/)      |
+| **In JavaScript**       | `npm install @rupamotion/image`                       | [JavaScript](https://rupamotion.com/image/docs/javascript/) |
+| **In Rust**             | `cargo add rupamotion-image`                          | [Rust](https://rupamotion.com/image/docs/rust/)             |
 
 ## Why Rupamotion Image
 
 - **Private.** Images are processed on your own machine. The Rust code contains no networking, and the web app's security policy stops the browser from sending data to other sites.
 - **Small files.** The encoders are written for this project and [measured against the best-known tools](#benchmarks). Optimizing never returns a larger file.
-- **Lossless by default.** `optimize` keeps every pixel unless you ask for lossy compression.
+- **Lossless by default.** Optimizing on the command line or in code keeps every pixel unless you ask for lossy compression.
 - **Light.** Each format is optional, so you only carry the ones you use. CI checks size limits on every pull request.
 - **Robust.** No `unsafe` code, no panics allowed in library code, and size limits checked before memory is allocated.
 
-## Get started
+## Quick look
 
-Try it without installing anything:
-
-```sh
-npx @rupamotion/image optimize photo.png -d small
-```
-
-This writes a smaller `small/photo.png` with exactly the same pixels. To install:
-
-| For                     | Command                                  |
-| ----------------------- | ---------------------------------------- |
-| Command line, with npm  | `npm install --global @rupamotion/image` |
-| Command line, with Rust | `cargo install rupamotion-image-cli`     |
-| JavaScript projects     | `npm install @rupamotion/image`          |
-| Rust projects           | `cargo add rupamotion-image`             |
-
-The npm package needs Node 20 or newer and has native programs for Windows, macOS and Linux, on x64 and arm64. Building with Rust needs version 1.100 or newer. The API may change before 1.0.
-
-## Usage
-
-### Command line
-
-Make files smaller:
+On the command line:
 
 ```sh
-rupa-image optimize photo.png --in-place          # same pixels, fewer bytes
-rupa-image optimize photo.png --lossy -d small    # much smaller, saved in small/
+npm install --global @rupamotion/image            # or: cargo install rupamotion-image-cli
+
+rupa-image optimize photo.png -d small            # same pixels, fewer bytes
 rupa-image optimize photo.jpg -q 75 -d small      # choose the quality, 0 to 100
+rupa-image convert photo.jpg --to webp -q 80      # another format
 ```
 
-Convert to another format:
-
-```sh
-rupa-image convert logo.png --to webp             # lossless WebP
-rupa-image convert photo.jpg --to webp -q 80      # lossy WebP
-rupa-image convert scan.bmp -o scan.png           # format taken from the file name
-```
-
-Both commands accept several files at once, but not directories. Add `--effort max` to search longer for a smaller file, or `--json` for output that scripts can read.
-
-### JavaScript
-
-Functions take the bytes of an image file and return the new file as a `Uint8Array`.
+In JavaScript, in browsers, Node, Deno and Bun:
 
 ```js
 import { convert, optimize } from "@rupamotion/image";
 
 const smaller = await optimize(pngBytes); // same pixels, fewer bytes
-const lossy = await optimize(pngBytes, { quality: 80 }); // much smaller
 const webp = await convert(jpegBytes, "webp", { quality: 80 });
 ```
 
-See the [JavaScript guide](apps/web/src/content/docs/javascript.md) for browser examples and all options.
-
-### Rust
+In Rust:
 
 ```rust
 use rupamotion_image::{Format, Limits, convert};
@@ -92,25 +65,16 @@ use rupamotion_image::{Format, Limits, convert};
 let png = convert(&bmp_bytes, Format::Png, &Limits::default())?;
 ```
 
-### Guides
+The npm package needs Node 20 or newer and has native programs for Windows, macOS and Linux, on x64 and arm64. Building with Rust needs version 1.100 or newer. The API may change before 1.0.
 
-[Command line](apps/web/src/content/docs/cli.md) · [JavaScript](apps/web/src/content/docs/javascript.md) · [Rust](apps/web/src/content/docs/rust.md) · [Formats and quality](apps/web/src/content/docs/formats.md)
+**Everything else is in the [documentation](https://rupamotion.com/image/docs/):** all options, browser examples, batch work and scripts, [formats and quality](https://rupamotion.com/image/docs/formats/).
 
 ## Formats
 
-| Format | Read | Write | Optimize | Notes                                          |
-| ------ | :--: | :---: | :------: | ---------------------------------------------- |
-| PNG    |  ✅  |  ✅   |    ✅    | Lossless, or lossy with up to 256 colors       |
-| JPEG   |  ✅  |  ✅   |    ✅    | Baseline and progressive                       |
-| WebP   |  ✅  |  ✅   |    ✅    | Lossless and lossy, no animation yet           |
-| BMP    |  ✅  |  ✅   |    –     |                                                |
-| QOI    |  ✅  |  ✅   |    –     |                                                |
-| Netpbm |  ✅  |  ✅   |    –     | Reads PBM, PGM, PPM, PAM; writes PGM, PPM, PAM |
-| TGA    |  ✅  |  ✅   |    –     | Recognized by file extension                   |
+- **Optimize, read and write:** PNG, JPEG, WebP
+- **Read and write:** BMP, QOI, Netpbm, TGA
 
-Color profiles are kept between PNG, JPEG and WebP. The other formats cannot store one, so it is dropped.
-
-GIF is planned next, followed by ICO, TIFF, AVIF and JPEG XL. These formats and HEIF are already detected, but not read or written.
+GIF is planned next, followed by ICO, TIFF, AVIF and JPEG XL. [What each format can do](https://rupamotion.com/image/docs/formats/) covers lossless and lossy modes, quality and metadata.
 
 ## Benchmarks
 
