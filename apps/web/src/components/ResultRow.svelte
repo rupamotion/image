@@ -1,59 +1,59 @@
 <script module lang="ts">
-import type { FormatInfo } from "@rupamotion/image";
-import type { Output } from "../data/tools";
+  import type { FormatInfo } from "@rupamotion/image";
+  import type { Output } from "../data/tools";
 
-/** A finished file. */
-export type Result = {
-  url: string;
-  name: string;
-  size: number;
-  format: FormatInfo;
-  /** The page's output it was made for. */
-  to: Output;
-  blob: Blob;
-};
+  /** A finished file. */
+  export type Result = {
+    url: string;
+    name: string;
+    size: number;
+    format: FormatInfo;
+    /** The page's output it was made for. */
+    to: Output;
+    blob: Blob;
+  };
 
-/** A browser-viewable version of an image, being made or ready. */
-export type View = { url: Promise<string>; stop: AbortController };
+  /** A browser-viewable version of an image, being made or ready. */
+  export type View = { url: Promise<string>; stop: AbortController };
 
-/** One dropped file and its latest run. */
-export type Row = {
-  id: number;
-  file: File;
-  /** Bumped by every run; a run whose number is no longer current writes nothing. */
-  runId: number;
-  source: FormatInfo | undefined;
-  status: "working" | "done" | "error";
-  output?: Result;
-  error?: string;
-  /** Object URL for the 40 px thumbnail, of the output or the source. */
-  thumb?: string;
-  /** Browser-viewable versions for the preview, made when first needed. */
-  views: { before?: View; after?: View };
-};
+  /** One dropped file and its latest run. */
+  export type Row = {
+    id: number;
+    file: File;
+    /** Bumped by every run; a run whose number is no longer current writes nothing. */
+    runId: number;
+    source: FormatInfo | undefined;
+    status: "working" | "done" | "error";
+    output?: Result;
+    error?: string;
+    /** Object URL for the 40 px thumbnail, of the output or the source. */
+    thumb?: string;
+    /** Browser-viewable versions for the preview, made when first needed. */
+    views: { before?: View; after?: View };
+  };
 </script>
 
 <script lang="ts">
-import { converting } from "../lib/converting";
-import { change, formatSize } from "../lib/format";
-import { hint } from "../lib/hint";
+  import { converting } from "../lib/converting";
+  import { change, formatSize } from "../lib/format";
+  import { hint } from "../lib/hint";
 
-type Props = {
-  row: Row;
-  onpreview: () => void;
-};
+  type Props = {
+    row: Row;
+    onpreview: () => void;
+  };
 
-let { row, onpreview }: Props = $props();
+  let { row, onpreview }: Props = $props();
 
-/** A thumbnail the browser could not show, such as a damaged file. */
-let broken = $state<string | undefined>();
+  /** A thumbnail the browser could not show, such as a damaged file. */
+  let broken = $state<string | undefined>();
 
-const showThumb = $derived(row.thumb !== undefined && row.thumb !== broken);
-const label = $derived(row.output?.format.name ?? row.source?.name ?? "?");
-const percent = $derived(row.output ? change(row.file.size, row.output.size) : "");
-const tip = $derived(
-  row.output ? hint(row.source?.id, row.output.to, row.file.size, row.output.size) : null,
-);
+  const showThumb = $derived(row.thumb !== undefined && row.thumb !== broken);
+  const label = $derived(row.output?.format.name ?? row.source?.name ?? "?");
+  const percent = $derived(row.output ? change(row.file.size, row.output.size) : "");
+  const tip = $derived(
+    row.output ? hint(row.source?.id, row.output.to, row.file.size, row.output.size) : null,
+  );
 </script>
 
 <li class="row">
@@ -82,10 +82,10 @@ const tip = $derived(
     <span class="change" class:gain={percent.startsWith("-")}>{percent}</span>
     <span class="actions">
       <button type="button" class="preview" onclick={onpreview}>
-        Preview<span class="sr"> {output.name}</span>
+        Preview<span class="sr">{output.name}</span>
       </button>
       <a class="download" href={output.url} download={output.name}>
-        Download<span class="sr"> {output.name}</span>
+        Download<span class="sr">{output.name}</span>
       </a>
     </span>
     {#if tip}

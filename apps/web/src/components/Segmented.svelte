@@ -1,16 +1,16 @@
 <script lang="ts" generics="T extends string">
-type Props = {
-  /** The group's visible name. */
-  legend: string;
-  /** The radio group name; unique on the page. */
-  name: string;
-  options: { value: T; label: string }[];
-  value: T;
-  /** Called after `value` changes. */
-  onchange?: () => void;
-};
+  type Props = {
+    /** The group's visible name. */
+    legend: string;
+    /** The radio group name; unique on the page. */
+    name: string;
+    options: { value: T; label: string }[];
+    value: T;
+    /** Called after `value` changes. */
+    onchange?: () => void;
+  };
 
-let { legend, name, options, value = $bindable(), onchange }: Props = $props();
+  let { legend, name, options, value = $bindable(), onchange }: Props = $props();
 </script>
 
 <!-- Native radios keep the arrow keys and the screen reader semantics; the labels are the segments. -->

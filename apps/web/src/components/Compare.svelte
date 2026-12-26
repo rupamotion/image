@@ -1,181 +1,182 @@
 <script module lang="ts">
-/** Two views of one image, as URLs the browser can show. */
-export type Views = { before: string; after: string };
+  /** Two views of one image, as URLs the browser can show. */
+  export type Views = { before: string; after: string };
 </script>
 
 <script lang="ts">
-import { onMount } from "svelte";
+  import { onMount } from "svelte";
 
-type Props = {
-  /** File name shown in the title bar. */
-  title: string;
-  /** Labels over the left (original) and right (output) side. */
-  beforeLabel: string;
-  afterLabel: string;
-  /** Resolves to the URLs to compare. */
-  load: () => Promise<Views>;
-  onclose: () => void;
-};
+  type Props = {
+    /** File name shown in the title bar. */
+    title: string;
+    /** Labels over the left (original) and right (output) side. */
+    beforeLabel: string;
+    afterLabel: string;
+    /** Resolves to the URLs to compare. */
+    load: () => Promise<Views>;
+    onclose: () => void;
+  };
 
-let { title, beforeLabel, afterLabel, load, onclose }: Props = $props();
+  let { title, beforeLabel, afterLabel, load, onclose }: Props = $props();
 
-const MIN_SCALE = 1 / 32;
-const MAX_SCALE = 64;
-const STEP = 1.5;
+  const MIN_SCALE = 1 / 32;
+  const MAX_SCALE = 64;
+  const STEP = 1.5;
 
-let dialog: HTMLDialogElement;
-let stage: HTMLDivElement;
-let views = $state<Views | null>(null);
-let failure = $state<string | null>(null);
-/** The image's size in pixels and the stage's size in CSS pixels. */
-let image = $state({ width: 0, height: 0 });
-let view = $state({ width: 0, height: 0 });
-/** Image scale and the position of its top-left corner on the stage. */
-let scale = $state(1);
-let x = $state(0);
-let y = $state(0);
-/** Zoom to fit: kept while the stage is resized, until the user zooms. */
-let fitted = $state(true);
-/** Where the divider is, as a share of the stage width. */
-let split = $state(0.5);
-let panning = $state(false);
+  let dialog: HTMLDialogElement;
+  let stage: HTMLDivElement;
+  let views = $state<Views | null>(null);
+  let failure = $state<string | null>(null);
+  /** The image's size in pixels and the stage's size in CSS pixels. */
+  let image = $state({ width: 0, height: 0 });
+  let view = $state({ width: 0, height: 0 });
+  /** Image scale and the position of its top-left corner on the stage. */
+  let scale = $state(1);
+  let x = $state(0);
+  let y = $state(0);
+  /** Zoom to fit: kept while the stage is resized, until the user zooms. */
+  let fitted = $state(true);
+  /** Where the divider is, as a share of the stage width. */
+  let split = $state(0.5);
+  let panning = $state(false);
 
-const shown = $derived({ width: image.width * scale, height: image.height * scale });
-const overflows = $derived(shown.width > view.width + 0.5 || shown.height > view.height + 0.5);
-const percent = $derived(Math.round(scale * 100));
+  const shown = $derived({ width: image.width * scale, height: image.height * scale });
+  const overflows = $derived(shown.width > view.width + 0.5 || shown.height > view.height + 0.5);
+  const percent = $derived(Math.round(scale * 100));
 
-onMount(() => {
-  dialog.showModal();
-  load().then(
-    (loaded) => (views = loaded),
-    (error) => (failure = error instanceof Error ? error.message : String(error)),
-  );
-  const observer = new ResizeObserver(([entry]) => {
-    view = { width: entry.contentRect.width, height: entry.contentRect.height };
-    if (fitted) fit();
-    else keepInView();
+  onMount(() => {
+    dialog.showModal();
+    load().then(
+      (loaded) => (views = loaded),
+      (error) => (failure = error instanceof Error ? error.message : String(error)),
+    );
+    const observer = new ResizeObserver(([entry]) => {
+      view = { width: entry.contentRect.width, height: entry.contentRect.height };
+      if (fitted) fit();
+      else keepInView();
+    });
+    observer.observe(stage);
+    // Wheel zoom needs a listener that may cancel scrolling.
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const box = stage.getBoundingClientRect();
+      zoomAt(event.deltaY < 0 ? STEP : 1 / STEP, event.clientX - box.left, event.clientY - box.top);
+    };
+    stage.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      stage.removeEventListener("wheel", wheel);
+    };
   });
-  observer.observe(stage);
-  // Wheel zoom needs a listener that may cancel scrolling.
-  const wheel = (event: WheelEvent) => {
-    event.preventDefault();
-    const box = stage.getBoundingClientRect();
-    zoomAt(event.deltaY < 0 ? STEP : 1 / STEP, event.clientX - box.left, event.clientY - box.top);
-  };
-  stage.addEventListener("wheel", wheel, { passive: false });
-  return () => {
-    observer.disconnect();
-    stage.removeEventListener("wheel", wheel);
-  };
-});
 
-function measure(event: Event) {
-  const img = event.currentTarget as HTMLImageElement;
-  image = { width: img.naturalWidth, height: img.naturalHeight };
-  fit();
-}
-
-/** An image the browser cannot decode would otherwise leave an empty stage. */
-function undecodable(side: string) {
-  views = null;
-  failure = `this browser cannot show the ${side}`;
-}
-
-/** The whole image in view, never enlarged past its own size. */
-function fit() {
-  if (image.width === 0 || view.width === 0) return;
-  scale = Math.min(view.width / image.width, view.height / image.height, 1);
-  fitted = true;
-  keepInView();
-}
-
-/** Zooms by `factor`, keeping the image point under (px, py) where it is. */
-function zoomAt(factor: number, px = view.width / 2, py = view.height / 2) {
-  const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
-  x = px - ((px - x) / scale) * next;
-  y = py - ((py - y) / scale) * next;
-  scale = next;
-  fitted = false;
-  keepInView();
-}
-
-/** Centers what fits on the stage and keeps larger images covering it. */
-function keepInView() {
-  const width = image.width * scale;
-  const height = image.height * scale;
-  x = width <= view.width ? (view.width - width) / 2 : Math.min(0, Math.max(view.width - width, x));
-  y =
-    height <= view.height
-      ? (view.height - height) / 2
-      : Math.min(0, Math.max(view.height - height, y));
-}
-
-/** Drags the image when it is larger than the stage. */
-function startPan(event: PointerEvent) {
-  if (!overflows || event.button !== 0) return;
-  const start = { px: event.clientX, py: event.clientY, x, y };
-  stage.setPointerCapture(event.pointerId);
-  panning = true;
-  const move = (moved: PointerEvent) => {
-    x = start.x + moved.clientX - start.px;
-    y = start.y + moved.clientY - start.py;
-    keepInView();
-  };
-  const end = () => {
-    panning = false;
-    stage.removeEventListener("pointermove", move);
-    stage.removeEventListener("pointerup", end);
-    stage.removeEventListener("pointercancel", end);
-  };
-  stage.addEventListener("pointermove", move);
-  stage.addEventListener("pointerup", end);
-  stage.addEventListener("pointercancel", end);
-}
-
-/** Moves the divider; only its handle starts this. */
-function startSlide(event: PointerEvent) {
-  if (event.button !== 0) return;
-  event.stopPropagation();
-  const handle = event.currentTarget as HTMLElement;
-  handle.setPointerCapture(event.pointerId);
-  const end = () => {
-    handle.removeEventListener("pointermove", slideTo);
-    handle.removeEventListener("pointerup", end);
-    handle.removeEventListener("pointercancel", end);
-  };
-  handle.addEventListener("pointermove", slideTo);
-  handle.addEventListener("pointerup", end);
-  handle.addEventListener("pointercancel", end);
-}
-
-/** Puts the divider under the pointer. */
-function slideTo(event: PointerEvent) {
-  const box = stage.getBoundingClientRect();
-  split = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-}
-
-function slideKeys(event: KeyboardEvent) {
-  const step = event.shiftKey ? 0.1 : 0.02;
-  const moves: Record<string, number> = {
-    ArrowLeft: split - step,
-    ArrowRight: split + step,
-    Home: 0,
-    End: 1,
-  };
-  if (event.key in moves) {
-    event.preventDefault();
-    split = Math.min(1, Math.max(0, moves[event.key]));
+  function measure(event: Event) {
+    const img = event.currentTarget as HTMLImageElement;
+    image = { width: img.naturalWidth, height: img.naturalHeight };
+    fit();
   }
-}
 
-function zoomKeys(event: KeyboardEvent) {
-  if (event.target instanceof HTMLElement && event.target.closest(".handle")) return;
-  if (event.key === "+" || event.key === "=") zoomAt(STEP);
-  else if (event.key === "-") zoomAt(1 / STEP);
-  else if (event.key === "0") fit();
-}
+  /** An image the browser cannot decode would otherwise leave an empty stage. */
+  function undecodable(side: string) {
+    views = null;
+    failure = `this browser cannot show the ${side}`;
+  }
 
-const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
+  /** The whole image in view, never enlarged past its own size. */
+  function fit() {
+    if (image.width === 0 || view.width === 0) return;
+    scale = Math.min(view.width / image.width, view.height / image.height, 1);
+    fitted = true;
+    keepInView();
+  }
+
+  /** Zooms by `factor`, keeping the image point under (px, py) where it is. */
+  function zoomAt(factor: number, px = view.width / 2, py = view.height / 2) {
+    const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+    x = px - ((px - x) / scale) * next;
+    y = py - ((py - y) / scale) * next;
+    scale = next;
+    fitted = false;
+    keepInView();
+  }
+
+  /** Centers what fits on the stage and keeps larger images covering it. */
+  function keepInView() {
+    const width = image.width * scale;
+    const height = image.height * scale;
+    x =
+      width <= view.width ? (view.width - width) / 2 : Math.min(0, Math.max(view.width - width, x));
+    y =
+      height <= view.height
+        ? (view.height - height) / 2
+        : Math.min(0, Math.max(view.height - height, y));
+  }
+
+  /** Drags the image when it is larger than the stage. */
+  function startPan(event: PointerEvent) {
+    if (!overflows || event.button !== 0) return;
+    const start = { px: event.clientX, py: event.clientY, x, y };
+    stage.setPointerCapture(event.pointerId);
+    panning = true;
+    const move = (moved: PointerEvent) => {
+      x = start.x + moved.clientX - start.px;
+      y = start.y + moved.clientY - start.py;
+      keepInView();
+    };
+    const end = () => {
+      panning = false;
+      stage.removeEventListener("pointermove", move);
+      stage.removeEventListener("pointerup", end);
+      stage.removeEventListener("pointercancel", end);
+    };
+    stage.addEventListener("pointermove", move);
+    stage.addEventListener("pointerup", end);
+    stage.addEventListener("pointercancel", end);
+  }
+
+  /** Moves the divider; only its handle starts this. */
+  function startSlide(event: PointerEvent) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const handle = event.currentTarget as HTMLElement;
+    handle.setPointerCapture(event.pointerId);
+    const end = () => {
+      handle.removeEventListener("pointermove", slideTo);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+    };
+    handle.addEventListener("pointermove", slideTo);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  }
+
+  /** Puts the divider under the pointer. */
+  function slideTo(event: PointerEvent) {
+    const box = stage.getBoundingClientRect();
+    split = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+  }
+
+  function slideKeys(event: KeyboardEvent) {
+    const step = event.shiftKey ? 0.1 : 0.02;
+    const moves: Record<string, number> = {
+      ArrowLeft: split - step,
+      ArrowRight: split + step,
+      Home: 0,
+      End: 1,
+    };
+    if (event.key in moves) {
+      event.preventDefault();
+      split = Math.min(1, Math.max(0, moves[event.key]));
+    }
+  }
+
+  function zoomKeys(event: KeyboardEvent) {
+    if (event.target instanceof HTMLElement && event.target.closest(".handle")) return;
+    if (event.key === "+" || event.key === "=") zoomAt(STEP);
+    else if (event.key === "-") zoomAt(1 / STEP);
+    else if (event.key === "0") fit();
+  }
+
+  const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
 </script>
 
 <svelte:window onkeydown={zoomKeys} />
@@ -183,7 +184,7 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
 <dialog
   bind:this={dialog}
   aria-label={`Preview of ${title}`}
-  onclose={onclose}
+  {onclose}
   onclick={(event) => {
     // A click on the backdrop lands on the dialog itself.
     if (event.target === dialog) dialog.close();
@@ -191,16 +192,27 @@ const transform = $derived(`translate(${x}px, ${y}px) scale(${scale})`);
 >
   <div class="frame">
     <div class="bar">
-      <h2 title={title}>{title}</h2>
+      <h2 {title}>{title}</h2>
       <div class="zoom" role="group" aria-label="Zoom">
-        <button type="button" onclick={() => zoomAt(1 / STEP)} aria-label="Zoom out" title="Zoom out (-)">
+        <button
+          type="button"
+          onclick={() => zoomAt(1 / STEP)}
+          aria-label="Zoom out"
+          title="Zoom out (-)"
+        >
           −
         </button>
         <span class="percent" aria-live="polite">{percent}%</span>
         <button type="button" onclick={() => zoomAt(STEP)} aria-label="Zoom in" title="Zoom in (+)">
           +
         </button>
-        <button type="button" class="fit" aria-pressed={fitted} onclick={fit} title="Zoom to fit (0)">
+        <button
+          type="button"
+          class="fit"
+          aria-pressed={fitted}
+          onclick={fit}
+          title="Zoom to fit (0)"
+        >
           Fit
         </button>
       </div>
