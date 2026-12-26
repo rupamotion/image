@@ -1,49 +1,49 @@
 <script lang="ts">
-import type { Snippet } from "svelte";
-import { type Output, READ_ORDER, SOURCE_LABELS } from "../data/tools";
+  import type { Snippet } from "svelte";
+  import { type Output, READ_ORDER, SOURCE_LABELS } from "../data/tools";
 
-type Props = {
-  /** Formats named first; one entry names it in the title too. */
-  accept: Output[];
-  onfiles: (files: FileList | null | undefined) => void;
-  /** The page's illustration, in a panel above the text. */
-  children?: Snippet;
-};
+  type Props = {
+    /** Formats named first; one entry names it in the title too. */
+    accept: Output[];
+    onfiles: (files: FileList | null | undefined) => void;
+    /** The page's illustration, in a panel above the text. */
+    children?: Snippet;
+  };
 
-let { accept, onfiles, children }: Props = $props();
+  let { accept, onfiles, children }: Props = $props();
 
-let dragging = $state(false);
+  let dragging = $state(false);
 
-/** Whether a drag brings files. Dragged text or links are left to the browser. */
-function hasFiles(event: DragEvent): boolean {
-  return event.dataTransfer?.types.includes("Files") ?? false;
-}
+  /** Whether a drag brings files. Dragged text or links are left to the browser. */
+  function hasFiles(event: DragEvent): boolean {
+    return event.dataTransfer?.types.includes("Files") ?? false;
+  }
 
-function dragover(event: DragEvent) {
-  if (!hasFiles(event)) return;
-  event.preventDefault();
-  dragging = true;
-}
+  function dragover(event: DragEvent) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragging = true;
+  }
 
-function dragleave(event: DragEvent) {
-  // Moving between elements also fires this; only leaving the window has no target.
-  if (event.relatedTarget === null) dragging = false;
-}
+  function dragleave(event: DragEvent) {
+    // Moving between elements also fires this; only leaving the window has no target.
+    if (event.relatedTarget === null) dragging = false;
+  }
 
-function drop(event: DragEvent) {
-  dragging = false;
-  if (!hasFiles(event)) return;
-  event.preventDefault();
-  onfiles(event.dataTransfer?.files);
-}
+  function drop(event: DragEvent) {
+    dragging = false;
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    onfiles(event.dataTransfer?.files);
+  }
 
-// Static, so the server renders it before the formats load.
-const title = $derived(
-  accept.length === 1 ? `Drop ${SOURCE_LABELS[accept[0]!]} images here` : "Drop images here",
-);
-const names = $derived(
-  [...new Set([...accept, ...READ_ORDER])].map((id) => SOURCE_LABELS[id]).join(", "),
-);
+  // Static, so the server renders it before the formats load.
+  const title = $derived(
+    accept.length === 1 ? `Drop ${SOURCE_LABELS[accept[0]!]} images here` : "Drop images here",
+  );
+  const names = $derived(
+    [...new Set([...accept, ...READ_ORDER])].map((id) => SOURCE_LABELS[id]).join(", "),
+  );
 </script>
 
 <!-- The whole page takes drops: a file dropped next to the box would otherwise
