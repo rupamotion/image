@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/rupamotion/image/main/docs/brand/app-icon.svg" alt="" width="96">
+
 # @rupamotion/image
 
 <img src="https://raw.githubusercontent.com/rupamotion/image/main/docs/images/hero.svg" alt="" width="700">

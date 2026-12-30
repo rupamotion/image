@@ -1,11 +1,13 @@
 <div align="center">
 
-<img src="docs/images/hero.svg" alt="" width="700">
+<img src="https://raw.githubusercontent.com/rupamotion/image/main/docs/brand/app-icon.svg" alt="" width="96">
 
 # Rupamotion Image
 
 **Tiny. Fast. Private.**<br>
 Make images smaller and convert them, without sending them anywhere.
+
+<img src="https://raw.githubusercontent.com/rupamotion/image/main/docs/images/hero.svg" alt="" width="700">
 
 ### [Try it free in your browser →](https://rupamotion.com/image/)
 

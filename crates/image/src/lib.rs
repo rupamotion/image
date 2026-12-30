@@ -22,6 +22,11 @@
 //! can be read and written; PNG, JPEG and WebP can be optimized losslessly or
 //! lossily. Other formats are only detected so far.
 
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/rupamotion/image/main/docs/brand/app-icon.svg",
+    html_favicon_url = "https://raw.githubusercontent.com/rupamotion/image/main/docs/brand/app-icon.svg"
+)]
+
 mod dimensions;
 
 pub use dimensions::dimensions;
