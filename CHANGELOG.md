@@ -4,6 +4,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## Unreleased
 
+### Added
+
+- A logo: an R whose counter and gap form an i. It is the web app's icon and header mark, and heads the README, the npm page and the Rust documentation. Files are in `docs/brand`.
+
+### Changed
+
+- Web app: the header stays at the top while the page scrolls.
+
+### Fixed
+
+- The README image shows on crates.io.
+
 ## 0.1.1 - 2026-12-26
 
 No changes to the code.
