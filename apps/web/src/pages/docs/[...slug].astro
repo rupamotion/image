@@ -85,8 +85,8 @@ const edit = `${SOURCE}/edit/main/apps/web/src/content/docs/${entry.id}.md`;
 
   .pages {
     position: sticky;
-    top: 1.5rem;
-    max-height: calc(100vh - 3rem);
+    top: calc(var(--header) + 1.5rem);
+    max-height: calc(100vh - var(--header) - 3rem);
     overflow-y: auto;
     font-size: 0.9375rem;
   }
