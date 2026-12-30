@@ -26,12 +26,25 @@
   --radius: 12px;
   --radius-sm: 8px;
   --content: 760px;
+  /* Height of the sticky header; it wraps to two rows on small screens. */
+  --header: 3.6rem;
 
   font-family: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   font-size: 17px;
   line-height: 1.55;
   color: var(--ink);
   background: var(--bg);
+}
+
+/* Keeps anchors and focused elements clear of the sticky header. */
+html {
+  scroll-padding-top: var(--header);
+}
+
+@media (max-width: 640px) {
+  :root {
+    --header: 5.8rem;
+  }
 }
 
 * {
